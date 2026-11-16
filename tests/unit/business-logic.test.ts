@@ -49,6 +49,10 @@ describe('2. Filtros de Negócio e Exclusões', () => {
     expect(isEducatorIgnored('Malone de Souza', educators)).toBe(true);
     expect(isEducatorIgnored('malone', educators)).toBe(true);
     expect(isEducatorIgnored('Pyetra Alves', educators)).toBe(true);
+    expect(isEducatorIgnored('Pyetra Alves Vieira de Oliveira', ['Pyetra'])).toBe(true);
+    expect(isEducatorIgnored('Andrey Henrique de Arruda Rosaboni', ['Andrey'])).toBe(true);
+    expect(isEducatorIgnored('Cleber Messias Macedo', ['Cleber'])).toBe(true);
+    expect(isEducatorIgnored('Cleber Messias Macedo', undefined)).toBe(true); // default educators
     expect(isEducatorIgnored('João Silva', educators)).toBe(false);
     expect(isEducatorIgnored('MIGUEL ANTÔNIO GUERRA', educators)).toBe(false);
     expect(isEducatorIgnored('MIGUEL ANTÔNIO GUERRA', ['Antonio'])).toBe(false);

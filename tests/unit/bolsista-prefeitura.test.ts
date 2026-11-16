@@ -154,8 +154,8 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
         }
       );
 
-      // Total de itens elegíveis: 33 não-bolsistas + 10 bolsistas regulares = 43 itens
-      expect(parsedWithPrefeituraExcluded.eligibleItems.length).toBe(43);
+      // Total de itens elegíveis: 34 (alunos reais com exclusão dos educadores e bolsistas prefeitura)
+      expect(parsedWithPrefeituraExcluded.eligibleItems.length).toBe(34);
       expect(parsedWithPrefeituraExcluded.filteredOutBolsistasPrefeituraCount).toBeGreaterThan(0);
 
       // Garante que alunos da Prefeitura como Henrique Qualito e Monica Fraguas NÃO entraram
@@ -163,11 +163,15 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
       expect(studentNames).not.toContain('henrique qualito de oliveira');
       expect(studentNames).not.toContain('monica aparecida fraguas');
       expect(studentNames).not.toContain('lucas henrique telbis severino');
+
+      // Garante que educadores como Malone, Pyetra e Andrey foram devidamente filtrados
+      expect(studentNames).not.toContain('malone de souza');
+      expect(studentNames).not.toContain('pyetra alves vieira de oliveira');
+      expect(studentNames).not.toContain('andrey henrique de arruda rosaboni');
       expect(studentNames).not.toContain('rosilene aparecida caliman');
 
-      // Garante que bolsistas regulares entraram
+      // Garante que bolsistas regulares reais (ex: Naualy) entraram
       expect(studentNames).toContain('naualy rogeri carrasco');
-      expect(studentNames).toContain('andrey henrique de arruda rosaboni');
     });
   });
 });

@@ -31,7 +31,8 @@ import {
   Calendar,
   Clock,
   CalendarClock,
-  Sparkles
+  Sparkles,
+  UserX
 } from 'lucide-react';
 import {
   parseSpreadsheetBuffer,
@@ -48,6 +49,7 @@ import {
 } from '../../lib/importers';
 import { analyzeDuplicates, createDuplicateFingerprint } from '../../lib/domain/duplicates';
 import { formatOrderTitle, normalizeText, toFirstName } from '../../lib/domain/sanitizer';
+import { DEFAULT_IGNORED_EDUCATORS } from '../../lib/domain/filters';
 import {
   buildAutocompleteBase,
   saveAutocompleteBase,
@@ -125,11 +127,7 @@ export default function NovaOrdemPage() {
   const [items, setItems] = useState<ProcessedStudentItem[]>([]);
   const [internalDuplicatesCount, setInternalDuplicatesCount] = useState(0);
   const [historicalDuplicatesCount, setHistoricalDuplicatesCount] = useState(0);
-  const [ignoredEducators, setIgnoredEducators] = useState<string[]>([
-    'Malone de Souza',
-    'Antonio Fagner dos Santos Silva',
-    'Pyetra Alves Vieira de Oliveira',
-  ]);
+  const [ignoredEducators, setIgnoredEducators] = useState<string[]>(DEFAULT_IGNORED_EDUCATORS);
   const [historicalMap, setHistoricalMap] = useState<Map<string, string>>(new Map());
 
   // Armazena fingerprints de itens excluídos manualmente (individualmente ou via remoção de histórico)
@@ -221,7 +219,9 @@ export default function NovaOrdemPage() {
           .order('name');
 
         if (educatorsData && educatorsData.length > 0) {
-          setIgnoredEducators(educatorsData.map((e) => e.name));
+          const dbNames = educatorsData.map((e) => e.name);
+          const merged = Array.from(new Set([...DEFAULT_IGNORED_EDUCATORS, ...dbNames]));
+          setIgnoredEducators(merged);
           setEducators(educatorsData);
         }
 
@@ -1558,6 +1558,13 @@ export default function NovaOrdemPage() {
                 <span>Contratos excluídos:</span>
                 <strong className="text-slate-700">{excludedContractTypes.join(', ') || 'Nenhum'}</strong>
               </div>
+              <div className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-md border border-slate-200">
+                <UserX className="w-3.5 h-3.5 text-slate-500" />
+                <span>Nomes excluídos:</span>
+                <strong className="text-slate-700 max-w-xs truncate" title={ignoredEducators.join(', ')}>
+                  {ignoredEducators.length} cadastrado(s)
+                </strong>
+              </div>
               {crossedEducatorsCount > 0 && (
                 <div className="flex items-center gap-1.5 bg-slate-50 px-2.5 py-1.5 rounded-md border border-slate-200 text-slate-700 font-medium">
                   <Users className="w-3.5 h-3.5 text-slate-500" />
@@ -1750,6 +1757,7 @@ export default function NovaOrdemPage() {
               rawRows={rawRows}
               unitId={process.env.NEXT_PUBLIC_DEFAULT_UNIT_ID || 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'}
               ignoredSubjects={ignoredSubjects}
+              ignoredEducators={ignoredEducators}
               historicalMap={historicalMap}
             />
           ) : (

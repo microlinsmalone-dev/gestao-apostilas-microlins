@@ -52,12 +52,14 @@ import {
   loadForecastConfigFromCloudAndLocal,
 } from '../../lib/domain/forecast-storage';
 import { loadAutocompleteBase } from '../../lib/domain/autocomplete-service';
+import { DEFAULT_IGNORED_EDUCATORS } from '../../lib/domain/filters';
 
 interface ForecastTabProps {
   currentOrderItems: ProcessedStudentItem[];
   rawRows?: Record<string, unknown>[];
   unitId?: string;
   ignoredSubjects?: string[];
+  ignoredEducators?: string[];
   historicalMap?: Map<string, string>;
 }
 
@@ -66,6 +68,7 @@ export function ForecastTab({
   rawRows = [],
   unitId,
   ignoredSubjects = [],
+  ignoredEducators = DEFAULT_IGNORED_EDUCATORS,
   historicalMap,
 }: ForecastTabProps) {
   const { showAlert, showConfirm, showToast } = useDialog();
@@ -248,6 +251,7 @@ export function ForecastTab({
           lessonMax: 99,
           allLessons: true,
           ignoredSubjects: syncedIgnoredSubjects,
+          ignoredEducators,
           excludedContractTypes: ['Bolsista Prefeitura'],
         });
 
@@ -306,10 +310,11 @@ export function ForecastTab({
       triggerLesson,
       horizonMonths,
       ignoredSubjects: syncedIgnoredSubjects,
+      ignoredEducators,
       historicalMap,
       excludeHistorical,
     });
-  }, [sourceItems, rawRows, currentOrderItems, coursesConfig, frequencyConfigs, triggerLesson, horizonMonths, syncedIgnoredSubjects, historicalMap, excludeHistorical]);
+  }, [sourceItems, rawRows, currentOrderItems, coursesConfig, frequencyConfigs, triggerLesson, horizonMonths, syncedIgnoredSubjects, ignoredEducators, historicalMap, excludeHistorical]);
 
   // Rótulos amigáveis dos meses (Mês 1 Atual, Daqui a 1 mês, Daqui a 2 meses, Daqui a 3 meses)
   const monthLabels = useMemo(() => getUpcomingMonthLabels(new Date(), horizonMonths), [horizonMonths]);

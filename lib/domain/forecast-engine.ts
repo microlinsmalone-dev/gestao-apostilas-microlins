@@ -20,7 +20,7 @@ import {
   CURSOS_OFICIAIS_SISTEMA_FICHAS,
   getCursosOficiaisSistemaFichas,
 } from './cursos-oficiais';
-import { isSubjectIgnored, classifyBolsistaStudent } from './filters';
+import { isSubjectIgnored, classifyBolsistaStudent, isEducatorIgnored } from './filters';
 
 /**
  * Matérias ignoradas por padrão (sem apostila física padrão)
@@ -337,6 +337,7 @@ export function computeStudentsForecast(params: {
   horizonMonths?: number; // 1 a 4 meses
   referenceDate?: Date;
   ignoredSubjects?: string[]; // matérias ignoradas das configurações
+  ignoredEducators?: string[]; // educadores e nomes a ignorar
   historicalMap?: Map<string, string> | Set<string>; // mapa de pedidos já salvos no histórico
   excludeHistorical?: boolean; // Se true (padrão), elimina itens já pedidos no histórico
 }): ForecastResult {
@@ -348,6 +349,7 @@ export function computeStudentsForecast(params: {
     horizonMonths = 4,
     referenceDate = new Date(),
     ignoredSubjects = [],
+    ignoredEducators,
     historicalMap,
     excludeHistorical = true,
   } = params;
@@ -453,6 +455,11 @@ export function computeStudentsForecast(params: {
     ).trim();
 
     if (!studentName) return;
+
+    // Filtro de Educadores e Nomes Ignorados da Previsão
+    if (isEducatorIgnored(studentName, ignoredEducators)) {
+      return;
+    }
 
     // Filtros de status de contrato e inadimplência
     const statusContrato = String((row as any).contractStatus || (row as any)['Status Contrato'] || 'Ativo').trim();

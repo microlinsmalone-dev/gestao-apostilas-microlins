@@ -120,15 +120,28 @@ export function isEligibleContract(
 }
 
 /**
- * Verifica se o aluno é um educador/funcionário cadastrado a ser ignorado
+ * Nomes padrão de educadores/funcionários da escola a serem ignorados de pedidos de apostilas
+ */
+export const DEFAULT_IGNORED_EDUCATORS: string[] = [
+  'Cleber Messias Macedo',
+  'Malone de Souza',
+  'Pyetra Alves Vieira de Oliveira',
+  'Andrey Henrique de Arruda Rosaboni',
+];
+
+/**
+ * Verifica se o aluno é um educador/funcionário cadastrado ou nome a ser ignorado
  */
 export function isEducatorIgnored(studentName: string, ignoredEducators?: string[]): boolean {
-  if (!studentName || !ignoredEducators || !Array.isArray(ignoredEducators) || ignoredEducators.length === 0) {
-    return false;
-  }
+  if (!studentName) return false;
+
+  const list = ignoredEducators && Array.isArray(ignoredEducators) && ignoredEducators.length > 0
+    ? ignoredEducators
+    : DEFAULT_IGNORED_EDUCATORS;
+
   const studentNorm = normalizeText(studentName);
 
-  for (const educator of ignoredEducators) {
+  for (const educator of list) {
     const educNorm = normalizeText(educator);
     if (!educNorm) continue;
 
@@ -137,13 +150,19 @@ export function isEducatorIgnored(studentName: string, ignoredEducators?: string
       return true;
     }
 
-    // 2. Se o educador cadastrado tiver 2 ou mais palavras (ex: "Malone de Souza", "Antonio Fagner dos Santos Silva"),
+    // 2. Se o educador/nome cadastrado tiver 2 ou mais palavras (ex: "Malone de Souza", "Antonio Fagner dos Santos Silva", "Cleber Messias Macedo"),
     // permite match composto bidirecional.
-    // NUNCA faz match de substring se for apenas um único primeiro nome (ex: "Antonio"),
-    // para evitar excluir indevidamente alunos reais com nome composto como "Miguel Antônio Guerra".
     const educWords = educNorm.split(' ').filter(Boolean);
     if (educWords.length >= 2) {
       if (studentNorm.includes(educNorm) || educNorm.includes(studentNorm)) {
+        return true;
+      }
+    } else if (educWords.length === 1) {
+      // 3. Se for apenas 1 palavra (ex: "Malone", "Pyetra", "Andrey", "Cleber"):
+      // Verifica se o aluno começa exatamente com esse primeiro nome seguido de espaço (ex: "Malone de Souza" começa com "malone ").
+      // Nomes ultra-comuns (ex: 'antonio', 'maria') exigem nome completo para evitar falsos positivos como "Miguel Antônio Guerra".
+      const ultraCommonFirstNames = ['antonio', 'maria', 'jose', 'joao', 'ana', 'pedro', 'lucas', 'gabriel'];
+      if (!ultraCommonFirstNames.includes(educNorm) && studentNorm.startsWith(educNorm + ' ')) {
         return true;
       }
     }
@@ -151,6 +170,8 @@ export function isEducatorIgnored(studentName: string, ignoredEducators?: string
 
   return false;
 }
+
+export const isStudentNameIgnored = isEducatorIgnored;
 
 /**
  * Verifica se a matéria ou o curso corresponde a itens a ignorar (ex: Digitação)
