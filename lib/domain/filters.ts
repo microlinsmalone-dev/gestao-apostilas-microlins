@@ -11,6 +11,44 @@ export interface ContractFilterParams {
   inadimplente?: string;
   entregaFisica?: string;
   tipoContrato?: string;
+  isBolsistaPrefeitura?: boolean;
+}
+
+/**
+ * Verifica se uma matéria pertence exclusivamente aos módulos básicos de Windows ou Word
+ * (ex: 'Windows 11', '161869_Windows 11', 'Word 2021', 'Microsoft Word 2016', etc.)
+ */
+export function isWindowsOrWordSubject(subjectName: string): boolean {
+  if (!subjectName) return false;
+  const sNorm = normalizeText(subjectName);
+  // Remove prefixos numéricos como '161869_' ou '878_'
+  const clean = sNorm.replace(/^\d+[\s_-]*/, '').trim();
+
+  const isWin = clean.includes('windows') || clean.startsWith('win');
+  const isWrd = clean.includes('word');
+
+  return isWin || isWrd;
+}
+
+/**
+ * Classifica se um aluno bolsista pertence ao convênio da Prefeitura:
+ * - 'prefeitura': se o responsável contiver 'prefeitura' OU se todos os módulos cursados forem apenas Windows e/ou Word
+ * - 'regular': se cursar ao menos uma matéria fora de Windows e Word (ex: Robótica, Games, Marketing, etc.)
+ */
+export function classifyBolsistaStudent(
+  studentSubjects: string[],
+  responsibleName?: string
+): 'prefeitura' | 'regular' {
+  if (responsibleName && normalizeText(responsibleName).includes('prefeitura')) {
+    return 'prefeitura';
+  }
+
+  if (!studentSubjects || studentSubjects.length === 0) {
+    return 'prefeitura';
+  }
+
+  const allAreWinWord = studentSubjects.every((subj) => isWindowsOrWordSubject(subj));
+  return allAreWinWord ? 'prefeitura' : 'regular';
 }
 
 /**
@@ -21,7 +59,7 @@ export function isEligibleContract(
   expectedStatus = 'Ativo',
   expectedDelinquent = 'Não',
   expectedDelivery = 'Não',
-  excludedContractTypes: string | string[] = 'Bolsista'
+  excludedContractTypes: string | string[] = 'Bolsista Prefeitura'
 ): boolean {
   const statusNorm = normalizeText(params.statusContrato);
   const expStatusNorm = normalizeText(expectedStatus);
@@ -47,10 +85,33 @@ export function isEligibleContract(
   }
 
   // Verifica contra a lista de tipos de contrato excluídos
+  const isBolsista = tipoNorm.includes('bolsista');
   const excludedList = Array.isArray(excludedContractTypes) ? excludedContractTypes : [excludedContractTypes];
+
   for (const excl of excludedList) {
     const exclNorm = normalizeText(excl);
-    if (exclNorm && tipoNorm.includes(exclNorm)) {
+    if (!exclNorm) continue;
+
+    // Regra específica para Bolsista Prefeitura:
+    // Exclui apenas quem for Bolsista e identificado como convênio prefeitura
+    if (exclNorm === 'bolsista prefeitura') {
+      if (isBolsista && (params.isBolsistaPrefeitura ?? true)) {
+        return false;
+      }
+      continue;
+    }
+
+    // Regra específica para Bolsista Regular:
+    // Exclui apenas quem for Bolsista mas com matérias além de Windows e Word
+    if (exclNorm === 'bolsista regular') {
+      if (isBolsista && params.isBolsistaPrefeitura === false) {
+        return false;
+      }
+      continue;
+    }
+
+    // Exclusão genérica por correspondência de texto (ex: 'Bolsista' exclui todos, 'Cancelado' exclui cancelados)
+    if (tipoNorm.includes(exclNorm)) {
       return false;
     }
   }

@@ -248,7 +248,7 @@ export function ForecastTab({
           lessonMax: 99,
           allLessons: true,
           ignoredSubjects: syncedIgnoredSubjects,
-          excludedContractTypes: ['Bolsista'],
+          excludedContractTypes: ['Bolsista Prefeitura'],
         });
 
         if (parsed.rawRows.length === 0 && parsed.eligibleItems.length === 0) {

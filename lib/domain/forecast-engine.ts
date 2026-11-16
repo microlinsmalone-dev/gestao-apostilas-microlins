@@ -20,7 +20,7 @@ import {
   CURSOS_OFICIAIS_SISTEMA_FICHAS,
   getCursosOficiaisSistemaFichas,
 } from './cursos-oficiais';
-import { isSubjectIgnored } from './filters';
+import { isSubjectIgnored, classifyBolsistaStudent } from './filters';
 
 /**
  * Matérias ignoradas por padrão (sem apostila física padrão)
@@ -381,6 +381,57 @@ export function computeStudentsForecast(params: {
 
   const uniqueStudentsGlobal = new Set<string>();
 
+  // 0. Pré-indexação de matérias e contratos para classificar Bolsista Prefeitura vs Regular
+  const studentSubjectsMap = new Map<string, string[]>();
+  const contractSubjectsMap = new Map<string, string[]>();
+  const studentResponsibleMap = new Map<string, string>();
+
+  rawOrProcessedItems.forEach((row) => {
+    const sName = String(
+      (row as any).studentName ||
+        (row as any)['Aluno'] ||
+        (row as any)['Nome'] ||
+        (row as any)['student_name'] ||
+        ''
+    ).trim();
+    const subName = String(
+      (row as any).subjectName ||
+        (row as any)['Matéria'] ||
+        (row as any)['Materia'] ||
+        (row as any)['rawSubjectName'] ||
+        ''
+    ).trim();
+    const contractNum = String(
+      (row as any).contractNumber ||
+        (row as any)['Contrato'] ||
+        ''
+    ).trim();
+    const resp = String(
+      (row as any).responsible ||
+        (row as any)['Responsável'] ||
+        (row as any)['Responsavel'] ||
+        ''
+    ).trim();
+
+    if (sName && subName) {
+      const sKey = normalizeText(sName);
+      const sList = studentSubjectsMap.get(sKey) || [];
+      sList.push(subName);
+      studentSubjectsMap.set(sKey, sList);
+
+      if (contractNum) {
+        const cKey = `${sKey}:::${normalizeText(contractNum)}`;
+        const cList = contractSubjectsMap.get(cKey) || [];
+        cList.push(subName);
+        contractSubjectsMap.set(cKey, cList);
+      }
+
+      if (resp && !studentResponsibleMap.has(sKey)) {
+        studentResponsibleMap.set(sKey, resp);
+      }
+    }
+  });
+
   // 1. Agrupa os registros por aluno e formação para isolar a grade curricular e suportar múltiplos contratos (ex: CALEB)
   const studentRowsMap = new Map<
     string,
@@ -415,8 +466,19 @@ export function computeStudentsForecast(params: {
     }
 
     const tipoContrato = String((row as any).contractType || (row as any)['Tipo Contrato'] || '').trim();
-    if (tipoContrato.toLowerCase() === 'bolsista') {
-      return;
+    if (tipoContrato.toLowerCase().includes('bolsista')) {
+      const sKey = normalizeText(studentName);
+      const contractNum = String((row as any).contractNumber || (row as any)['Contrato'] || '').trim();
+      const cKey = contractNum ? `${sKey}:::${normalizeText(contractNum)}` : '';
+      const relevantSubjects = (cKey && contractSubjectsMap.get(cKey)) || studentSubjectsMap.get(sKey) || [];
+      const resp = studentResponsibleMap.get(sKey) || '';
+
+      const isPref = classifyBolsistaStudent(relevantSubjects, resp) === 'prefeitura';
+      if (isPref) {
+        // Bolsistas da Prefeitura (apenas Windows e Word) não geram compras de apostila
+        return;
+      }
+      // Bolsistas regulares com outros cursos continuam normalmente
     }
 
     // Status da matéria (matérias concluídas ou canceladas não geram demanda de apostila)

@@ -143,7 +143,7 @@ export default function NovaOrdemPage() {
 
   // Settings-based exclusion lists (loaded from Supabase)
   const [ignoredSubjects, setIgnoredSubjects] = useState<string[]>(['Digitação', 'Digitacao']);
-  const [excludedContractTypes, setExcludedContractTypes] = useState<string[]>(['Bolsista']);
+  const [excludedContractTypes, setExcludedContractTypes] = useState<string[]>(['Bolsista Prefeitura']);
 
   // Educador único por pedido (override manual opcional)
   const [selectedEducator, setSelectedEducator] = useState('');
@@ -243,7 +243,10 @@ export default function NovaOrdemPage() {
             setIgnoredSubjects(settingsData.ignored_subjects);
           }
           if (settingsData.excluded_contract_types && settingsData.excluded_contract_types.length > 0) {
-            setExcludedContractTypes(settingsData.excluded_contract_types);
+            const migrated = settingsData.excluded_contract_types.map((c: string) =>
+              c === 'Bolsista' ? 'Bolsista Prefeitura' : c
+            );
+            setExcludedContractTypes(migrated);
           }
           if (typeof settingsData.default_lesson_from === 'number') {
             setLessonMin(settingsData.default_lesson_from);

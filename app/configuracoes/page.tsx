@@ -29,9 +29,17 @@ export default function ConfiguracoesPage() {
           .single();
 
         if (error) throw error;
-        setSettings(data);
-        if (typeof window !== 'undefined' && data) {
-          localStorage.setItem('microlins_unit_settings', JSON.stringify(data));
+        if (data) {
+          // Migra 'Bolsista' legado para 'Bolsista Prefeitura'
+          if (Array.isArray(data.excluded_contract_types)) {
+            data.excluded_contract_types = data.excluded_contract_types.map((c: string) =>
+              c === 'Bolsista' ? 'Bolsista Prefeitura' : c
+            );
+          }
+          setSettings(data);
+          if (typeof window !== 'undefined') {
+            localStorage.setItem('microlins_unit_settings', JSON.stringify(data));
+          }
         }
       } catch (err) {
         console.warn('Configurações offline ou padrão:', err);
@@ -42,7 +50,7 @@ export default function ConfiguracoesPage() {
           default_lesson_from: 2,
           default_lesson_to: 6,
           ignored_subjects: ['Digitação', 'Digitacao'],
-          excluded_contract_types: ['Bolsista'],
+          excluded_contract_types: ['Bolsista Prefeitura'],
           default_contract_status: 'Ativo',
           default_delinquency: 'Não',
           default_physical_delivery: 'Não',

@@ -1,0 +1,173 @@
+import { describe, it, expect } from 'vitest';
+import path from 'path';
+import fs from 'fs';
+import {
+  isWindowsOrWordSubject,
+  classifyBolsistaStudent,
+  isEligibleContract,
+} from '../../lib/domain/filters';
+import { parseSpreadsheetBuffer } from '../../lib/importers';
+
+describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
+  describe('isWindowsOrWordSubject', () => {
+    it('deve identificar módulos de Windows e Word com ou sem prefixo numérico', () => {
+      expect(isWindowsOrWordSubject('161869_Windows 11')).toBe(true);
+      expect(isWindowsOrWordSubject('Windows 11')).toBe(true);
+      expect(isWindowsOrWordSubject('Microsoft Windows 10')).toBe(true);
+      expect(isWindowsOrWordSubject('161870_Word 2021')).toBe(true);
+      expect(isWindowsOrWordSubject('Word 2021')).toBe(true);
+      expect(isWindowsOrWordSubject('Microsoft Word 2016')).toBe(true);
+      expect(isWindowsOrWordSubject('Windows')).toBe(true);
+      expect(isWindowsOrWordSubject('Word')).toBe(true);
+    });
+
+    it('deve rejeitar matérias que não sejam Windows ou Word', () => {
+      expect(isWindowsOrWordSubject('161866_Marketing Digital - Módulo I')).toBe(false);
+      expect(isWindowsOrWordSubject('889_Robótica - Módulo I')).toBe(false);
+      expect(isWindowsOrWordSubject('910_Desenvolvimento de Games')).toBe(false);
+      expect(isWindowsOrWordSubject('161871_Excel 2021')).toBe(false);
+      expect(isWindowsOrWordSubject('161872_PowerPoint 2021')).toBe(false);
+      expect(isWindowsOrWordSubject('161857_Adobe Photoshop - Creative Cloud - Módulo I')).toBe(false);
+      expect(isWindowsOrWordSubject('162100_Canva')).toBe(false);
+      expect(isWindowsOrWordSubject('Digitação')).toBe(false);
+    });
+  });
+
+  describe('classifyBolsistaStudent', () => {
+    it('deve classificar como prefeitura se responsável contiver "Prefeitura"', () => {
+      expect(
+        classifyBolsistaStudent(['Robótica'], 'Prefeitura Municipal de Potirendaba')
+      ).toBe('prefeitura');
+      expect(
+        classifyBolsistaStudent(['Word 2021'], 'PREFEITURA MUNICIPAL')
+      ).toBe('prefeitura');
+    });
+
+    it('deve classificar como prefeitura se todas as matérias forem Windows e Word', () => {
+      expect(
+        classifyBolsistaStudent(['161869_Windows 11', '161870_Word 2021'], 'Alex Sousa')
+      ).toBe('prefeitura');
+
+      expect(
+        classifyBolsistaStudent(['Microsoft Windows 10', 'Microsoft Word 2016'])
+      ).toBe('prefeitura');
+    });
+
+    it('deve classificar como regular se o aluno possuir módulos fora de Windows e Word', () => {
+      // Aluno que faz informática e robótica
+      expect(
+        classifyBolsistaStudent(
+          ['161869_Windows 11', '161870_Word 2021', '889_Robótica - Módulo I'],
+          'Sandra Lima'
+        )
+      ).toBe('regular');
+
+      // Aluna que faz Marketing Digital
+      expect(
+        classifyBolsistaStudent(
+          ['161866_Marketing Digital - Módulo I', '161867_Marketing Digital - Módulo II'],
+          'Maria Silva'
+        )
+      ).toBe('regular');
+
+      // Aluno de Games
+      expect(
+        classifyBolsistaStudent(
+          ['910_Desenvolvimento de Games', '842_Lógica de Programação'],
+          'Carlos Santos'
+        )
+      ).toBe('regular');
+    });
+  });
+
+  describe('isEligibleContract com Bolsista Prefeitura', () => {
+    it('deve excluir Bolsista Prefeitura quando "Bolsista Prefeitura" estiver na lista de exclusão', () => {
+      expect(
+        isEligibleContract(
+          {
+            statusContrato: 'Ativo',
+            inadimplente: 'Não',
+            entregaFisica: 'Não',
+            tipoContrato: 'Bolsista',
+            isBolsistaPrefeitura: true,
+          },
+          'Ativo',
+          'Não',
+          'Não',
+          ['Bolsista Prefeitura']
+        )
+      ).toBe(false);
+    });
+
+    it('deve MANTER Bolsista Regular quando apenas "Bolsista Prefeitura" estiver na lista de exclusão', () => {
+      expect(
+        isEligibleContract(
+          {
+            statusContrato: 'Ativo',
+            inadimplente: 'Não',
+            entregaFisica: 'Não',
+            tipoContrato: 'Bolsista',
+            isBolsistaPrefeitura: false,
+          },
+          'Ativo',
+          'Não',
+          'Não',
+          ['Bolsista Prefeitura']
+        )
+      ).toBe(true);
+    });
+
+    it('deve excluir tanto prefeitura quanto regular se "Bolsista" geral estiver na lista de exclusão', () => {
+      expect(
+        isEligibleContract(
+          {
+            statusContrato: 'Ativo',
+            inadimplente: 'Não',
+            entregaFisica: 'Não',
+            tipoContrato: 'Bolsista',
+            isBolsistaPrefeitura: false,
+          },
+          'Ativo',
+          'Não',
+          'Não',
+          ['Bolsista']
+        )
+      ).toBe(false);
+    });
+  });
+
+  describe('Integração com arquivo real Modelo Real de Entrega de Apostila.xls', () => {
+    const fixturePath = path.resolve(process.cwd(), 'tests/fixtures/Modelo Real de Entrega de Apostila.xls');
+
+    it('deve suprimir os bolsistas da prefeitura e preservar os bolsistas regulares', () => {
+      if (!fs.existsSync(fixturePath)) return;
+
+      const buffer = fs.readFileSync(fixturePath);
+      const parsedWithPrefeituraExcluded = parseSpreadsheetBuffer(
+        buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength),
+        {
+          lessonMin: 4,
+          lessonMax: 6,
+          allLessons: false,
+          ignoredSubjects: ['Digitação', 'Digitacao'],
+          excludedContractTypes: ['Bolsista Prefeitura'],
+        }
+      );
+
+      // Total de itens elegíveis: 33 não-bolsistas + 10 bolsistas regulares = 43 itens
+      expect(parsedWithPrefeituraExcluded.eligibleItems.length).toBe(43);
+      expect(parsedWithPrefeituraExcluded.filteredOutBolsistasPrefeituraCount).toBeGreaterThan(0);
+
+      // Garante que alunos da Prefeitura como Henrique Qualito e Monica Fraguas NÃO entraram
+      const studentNames = parsedWithPrefeituraExcluded.eligibleItems.map((i) => i.studentName.toLowerCase());
+      expect(studentNames).not.toContain('henrique qualito de oliveira');
+      expect(studentNames).not.toContain('monica aparecida fraguas');
+      expect(studentNames).not.toContain('lucas henrique telbis severino');
+      expect(studentNames).not.toContain('rosilene aparecida caliman');
+
+      // Garante que bolsistas regulares entraram
+      expect(studentNames).toContain('naualy rogeri carrasco');
+      expect(studentNames).toContain('andrey henrique de arruda rosaboni');
+    });
+  });
+});

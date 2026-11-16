@@ -7,7 +7,14 @@
 import { ImportAdapter, ImportOptions, ImportParseResult } from './types';
 import { ProcessedStudentItem } from '../../types';
 import { cleanSubject, normalizeText } from '../domain/sanitizer';
-import { isEligibleContract, isEducatorIgnored, isSubjectIgnored, isLessonInRange, isSubjectStatusEligible } from '../domain/filters';
+import {
+  isEligibleContract,
+  isEducatorIgnored,
+  isSubjectIgnored,
+  isLessonInRange,
+  isSubjectStatusEligible,
+  classifyBolsistaStudent,
+} from '../domain/filters';
 import { createDuplicateFingerprint } from '../domain/duplicates';
 
 export class ApostilaDeliveryImportAdapter implements ImportAdapter {
@@ -26,10 +33,45 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
     let filteredSubjects = 0;
     let filteredContracts = 0;
     let filteredLessons = 0;
+    let filteredBolsistasPrefeitura = 0;
 
     const minLesson = typeof options.lessonMin === 'number' ? options.lessonMin : 2;
     const maxLesson = typeof options.lessonMax === 'number' ? options.lessonMax : 6;
     const allLessons = options.allLessons ?? false;
+
+    // Pré-indexação por aluno e contrato para classificação de Bolsista Prefeitura vs Regular
+    const studentSubjectsMap = new Map<string, string[]>();
+    const contractSubjectsMap = new Map<string, string[]>();
+    const studentResponsibleMap = new Map<string, string>();
+
+    rawRows.forEach((row) => {
+      const getVal = (keyName: string): string => {
+        const found = Object.keys(row).find(k => normalizeText(k) === normalizeText(keyName));
+        return found ? String(row[found] ?? '').trim() : '';
+      };
+      const aluno = getVal('Aluno');
+      const mat = getVal('Matéria') || getVal('Materia');
+      const contrato = getVal('Contrato');
+      const resp = getVal('Responsável') || getVal('Responsavel') || getVal('Responsável Entrega') || getVal('Responsavel Entrega');
+
+      if (aluno && mat) {
+        const sKey = normalizeText(aluno);
+        const sList = studentSubjectsMap.get(sKey) || [];
+        sList.push(mat);
+        studentSubjectsMap.set(sKey, sList);
+
+        if (contrato) {
+          const cKey = `${sKey}:::${normalizeText(contrato)}`;
+          const cList = contractSubjectsMap.get(cKey) || [];
+          cList.push(mat);
+          contractSubjectsMap.set(cKey, cList);
+        }
+
+        if (resp && !studentResponsibleMap.has(sKey)) {
+          studentResponsibleMap.set(sKey, resp);
+        }
+      }
+    });
 
     rawRows.forEach((row, index) => {
       // Busca flexível de propriedades por chave normalizada
@@ -63,6 +105,15 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
         return;
       }
 
+      // Classificação inteligente de Bolsista Prefeitura vs Bolsista Regular
+      const sKey = normalizeText(aluno);
+      const cKey = contrato ? `${sKey}:::${normalizeText(contrato)}` : '';
+      const relevantSubjects = (cKey && contractSubjectsMap.get(cKey)) || studentSubjectsMap.get(sKey) || [materiaBruta];
+      const responsible = studentResponsibleMap.get(sKey) || '';
+
+      const isBolsistaPrefeitura = tipoContrato.toLowerCase().includes('bolsista') &&
+        classifyBolsistaStudent(relevantSubjects, responsible) === 'prefeitura';
+
       // 1. Filtro de Contrato
       const isContractValid = isEligibleContract(
         {
@@ -70,15 +121,19 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
           inadimplente,
           entregaFisica,
           tipoContrato,
+          isBolsistaPrefeitura,
         },
         'Ativo',
         'Não',
         'Não',
-        options.excludedContractTypes || ['Bolsista']
+        options.excludedContractTypes || ['Bolsista Prefeitura']
       );
 
       if (!isContractValid) {
         filteredContracts++;
+        if (isBolsistaPrefeitura) {
+          filteredBolsistasPrefeitura++;
+        }
         return;
       }
 
@@ -140,6 +195,7 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
       filteredOutSubjectsCount: filteredSubjects,
       filteredOutContractsCount: filteredContracts,
       filteredOutLessonsCount: filteredLessons,
+      filteredOutBolsistasPrefeituraCount: filteredBolsistasPrefeitura,
     };
   }
 }
