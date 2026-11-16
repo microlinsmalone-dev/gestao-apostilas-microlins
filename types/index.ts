@@ -65,6 +65,7 @@ export interface ProcessedStudentItem {
   historicalMatchOrderTitle?: string;
   codigoApostila?: string;
   isOnlyCode?: boolean;
+  isBolsistaPrefeitura?: boolean;
   excludedReason?: string;
   isExcluded: boolean;
   sourceRowNumber: number;

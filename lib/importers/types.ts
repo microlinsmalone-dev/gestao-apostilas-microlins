@@ -21,6 +21,7 @@ export interface ImportParseResult {
   reportType: ReportType;
   totalRows: number;
   eligibleItems: ProcessedStudentItem[];
+  prefeituraItems?: ProcessedStudentItem[];
   filteredOutEducatorsCount: number;
   filteredOutSubjectsCount: number;
   filteredOutContractsCount: number;

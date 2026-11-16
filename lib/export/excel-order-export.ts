@@ -175,20 +175,26 @@ function buildOrderWorksheet(title: string, itemsList: any[], isCodeOnly = false
 export function buildOrderWorkbook(
   order: Order,
   items: (OrderItem | any)[],
-  onlyCodeItemsParam?: (OrderItem | any)[]
+  onlyCodeItemsParam?: (OrderItem | any)[],
+  prefeituraItemsParam?: (OrderItem | any)[]
 ): any {
   const cleanTitle = (order.title || 'ENTREGA DE MATERIAL').toUpperCase();
 
-  // Identifica itens de Apenas Código vs Apostilas Físicas
+  // Identifica itens de Apenas Código vs Apostilas Físicas vs Prefeitura
   let physicalItems: any[] = [];
   let codeItems: any[] = [];
+  let prefeituraItems: any[] = prefeituraItemsParam ? [...prefeituraItemsParam] : [];
 
   if (onlyCodeItemsParam && onlyCodeItemsParam.length > 0) {
-    physicalItems = items.filter((it: any) => !it.isExcluded);
+    physicalItems = items.filter((it: any) => !it.isExcluded && !it.isBolsistaPrefeitura);
     codeItems = onlyCodeItemsParam.filter((it: any) => !it.isExcluded);
   } else {
     items.forEach((item: any) => {
       if (item.isExcluded) return;
+      if (item.isBolsistaPrefeitura) {
+        prefeituraItems.push(item);
+        return;
+      }
       const isOnlyCode =
         item.isOnlyCode === true ||
         item.delivery_status === 'Apenas Código' ||
@@ -211,17 +217,24 @@ export function buildOrderWorkbook(
   const wsCode = buildOrderWorksheet(`${cleanTitle} - APENAS CÓDIGO`, codeItems, true);
   XLSX.utils.book_append_sheet(wb, wsCode, 'Apenas Código');
 
+  // 3. Aba Terciária: Prefeitura (se houver alunos da prefeitura)
+  if (prefeituraItems.length > 0) {
+    const wsPrefeitura = buildOrderWorksheet(`${cleanTitle} - CONVÊNIO PREFEITURA`, prefeituraItems, false);
+    XLSX.utils.book_append_sheet(wb, wsPrefeitura, 'Prefeitura');
+  }
+
   return wb;
 }
 
 export async function exportOrderToExcel(
   order: Order,
   items: (OrderItem | any)[],
-  onlyCodeItemsParam?: (OrderItem | any)[]
+  onlyCodeItemsParam?: (OrderItem | any)[],
+  prefeituraItemsParam?: (OrderItem | any)[]
 ): Promise<void> {
   const cleanTitle = (order.title || 'ENTREGA DE MATERIAL').toUpperCase();
   const fileName = `${cleanTitle.replace(/[\\/*?:"<>|]/g, '_')}.xlsx`;
-  const wb = buildOrderWorkbook(order, items, onlyCodeItemsParam);
+  const wb = buildOrderWorkbook(order, items, onlyCodeItemsParam, prefeituraItemsParam);
 
   // Dispara o download diretamente no navegador
   XLSX.writeFile(wb, fileName);

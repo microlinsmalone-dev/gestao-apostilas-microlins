@@ -28,6 +28,7 @@ export class PedagogicalControlImportAdapter implements ImportAdapter {
 
   parse(rawRows: Record<string, unknown>[], options: ImportOptions): ImportParseResult {
     const eligibleItems: ProcessedStudentItem[] = [];
+    const prefeituraItems: ProcessedStudentItem[] = [];
     let filteredEducators = 0;
     let filteredSubjects = 0;
     let filteredContracts = 0;
@@ -91,6 +92,7 @@ export class PedagogicalControlImportAdapter implements ImportAdapter {
       const diaAgendamento = getVal('Dias Agendamento');
       const horaAgendamento = getVal('Horas Agendamento');
       const proximaMateriaBruta = getVal('Próxima Matéria') || getVal('Proxima Materia');
+      const formacao = getVal('Formação') || getVal('Formacao') || getVal('Curso');
 
       if (!aluno || !materiaBruta) return;
 
@@ -128,6 +130,30 @@ export class PedagogicalControlImportAdapter implements ImportAdapter {
         filteredContracts++;
         if (isBolsistaPrefeitura) {
           filteredBolsistasPrefeitura++;
+          // Se for Bolsista Prefeitura e estiver na faixa de aulas configurada e não for educador, envia para a aba Prefeitura
+          if (isLessonInRange(aulaNum, minLesson, maxLesson, allLessons) && !isEducatorIgnored(aluno, options.ignoredEducators)) {
+            const materiaLimpa = cleanSubject(materiaBruta);
+            prefeituraItems.push({
+              id: `pref_ped_${index + 1}`,
+              studentName: aluno,
+              studentNameNormalized: normalizeText(aluno),
+              subjectName: materiaLimpa,
+              subjectNameNormalized: normalizeText(materiaLimpa),
+              rawSubjectName: materiaBruta,
+              courseName: formacao || 'Convênio Prefeitura (Windows + Word)',
+              educatorName: '',
+              contractNumber: contrato,
+              currentLesson: aulaNum,
+              codigoApostila: undefined,
+              isOnlyCode: false,
+              isBolsistaPrefeitura: true,
+              duplicateFingerprint: createDuplicateFingerprint(aluno, materiaLimpa),
+              isInternalDuplicate: false,
+              isHistoricalDuplicate: false,
+              isExcluded: false,
+              sourceRowNumber: index + 2,
+            });
+          }
         }
         return;
       }
@@ -188,6 +214,7 @@ export class PedagogicalControlImportAdapter implements ImportAdapter {
       reportType: 'controle_pedagogico',
       totalRows: rawRows.length,
       eligibleItems,
+      prefeituraItems,
       filteredOutEducatorsCount: filteredEducators,
       filteredOutSubjectsCount: filteredSubjects,
       filteredOutContractsCount: filteredContracts,

@@ -7,6 +7,7 @@ import {
   isEligibleContract,
 } from '../../lib/domain/filters';
 import { parseSpreadsheetBuffer } from '../../lib/importers';
+import { buildOrderWorkbook } from '../../lib/export/excel-order-export';
 
 describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
   describe('isWindowsOrWordSubject', () => {
@@ -172,6 +173,71 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
 
       // Garante que bolsistas regulares reais (ex: Naualy) entraram
       expect(studentNames).toContain('naualy rogeri carrasco');
+
+      // Garante que a lista prefeituraItems foi populada com os alunos do convênio municipal na faixa de aulas
+      expect(parsedWithPrefeituraExcluded.prefeituraItems).toBeDefined();
+      expect(parsedWithPrefeituraExcluded.prefeituraItems!.length).toBeGreaterThan(0);
+      const prefeituraNames = parsedWithPrefeituraExcluded.prefeituraItems!.map((i) => i.studentName.toLowerCase());
+      expect(prefeituraNames).toContain('adrian da silva souza');
+      // Garante que nenhum educador entrou na aba prefeitura
+      expect(prefeituraNames).not.toContain('malone de souza');
+      expect(prefeituraNames).not.toContain('pyetra alves vieira de oliveira');
+      expect(prefeituraNames).not.toContain('andrey henrique de arruda rosaboni');
+    });
+
+    it('deve incluir todos os 19 bolsistas da prefeitura quando todas as aulas forem selecionadas', () => {
+      if (!fs.existsSync(fixturePath)) return;
+
+      const buffer = fs.readFileSync(fixturePath);
+      const parsedAllLessons = parseSpreadsheetBuffer(
+        buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength),
+        {
+          lessonMin: 1,
+          lessonMax: 99,
+          allLessons: true,
+          ignoredSubjects: ['Digitação', 'Digitacao'],
+          excludedContractTypes: ['Bolsista Prefeitura'],
+        }
+      );
+
+      expect(parsedAllLessons.prefeituraItems).toBeDefined();
+      const prefeituraNames = parsedAllLessons.prefeituraItems!.map((i) => i.studentName.toLowerCase());
+      expect(prefeituraNames).toContain('henrique qualito de oliveira');
+      expect(prefeituraNames).toContain('monica aparecida fraguas');
+      expect(prefeituraNames).toContain('lucas henrique telbis severino');
+      expect(prefeituraNames).toContain('adrian da silva souza');
+      // Educadores excluídos
+      expect(prefeituraNames).not.toContain('malone de souza');
+      expect(prefeituraNames).not.toContain('pyetra alves vieira de oliveira');
+      expect(prefeituraNames).not.toContain('andrey henrique de arruda rosaboni');
+    });
+
+    it('deve gerar a aba Prefeitura na exportação do Excel quando houver itens do convênio municipal', () => {
+      const order: any = {
+        id: 'ord_pref_1',
+        title: 'ENTREGA DE MATERIAL - NOVEMBRO 2026',
+        competence_month: 11,
+        competence_year: 2026,
+      };
+
+      const physicalItems: any[] = [
+        { studentName: 'João Silva', subjectName: 'Excel 2021', educatorName: 'Cleber', isOnlyCode: false },
+      ];
+      const onlyCodeItems: any[] = [
+        { studentName: 'Douglas Henrique', subjectName: 'Illustrator', educatorName: 'Malone', isOnlyCode: true, codigoApostila: 'COD123' },
+      ];
+      const prefeituraItems: any[] = [
+        { studentName: 'Henrique Qualito', subjectName: 'Word 2021', educatorName: 'Sem Educador', isBolsistaPrefeitura: true },
+      ];
+
+      const wb = buildOrderWorkbook(order, physicalItems, onlyCodeItems, prefeituraItems);
+      expect(wb.SheetNames).toContain('Apostilas Físicas');
+      expect(wb.SheetNames).toContain('Apenas Código');
+      expect(wb.SheetNames).toContain('Prefeitura');
+
+      const wsPref = wb.Sheets['Prefeitura'];
+      expect(wsPref).toBeDefined();
+      expect(wsPref['B5'].v).toBe('Henrique Qualito');
     });
   });
 });

@@ -32,7 +32,8 @@ import {
   Clock,
   CalendarClock,
   Sparkles,
-  UserX
+  UserX,
+  Building2
 } from 'lucide-react';
 import {
   parseSpreadsheetBuffer,
@@ -125,6 +126,7 @@ export default function NovaOrdemPage() {
 
   // Data & Duplicates State
   const [items, setItems] = useState<ProcessedStudentItem[]>([]);
+  const [prefeituraItems, setPrefeituraItems] = useState<ProcessedStudentItem[]>([]);
   const [internalDuplicatesCount, setInternalDuplicatesCount] = useState(0);
   const [historicalDuplicatesCount, setHistoricalDuplicatesCount] = useState(0);
   const [ignoredEducators, setIgnoredEducators] = useState<string[]>(DEFAULT_IGNORED_EDUCATORS);
@@ -160,7 +162,7 @@ export default function NovaOrdemPage() {
     'index' | 'studentName' | 'subjectName' | 'educatorName' | 'currentLesson' | 'classSchedule'
   >('index');
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
-  const [activeCategoryTab, setActiveCategoryTab] = useState<'physical' | 'onlyCode' | 'forecast'>('physical');
+  const [activeCategoryTab, setActiveCategoryTab] = useState<'physical' | 'onlyCode' | 'prefeitura' | 'forecast'>('physical');
 
   // Suporte a abertura direta da aba via URL (?tab=forecast ou ?tab=previsao)
   useEffect(() => {
@@ -304,6 +306,9 @@ export default function NovaOrdemPage() {
             const draft = JSON.parse(savedDraft);
             if (draft.items && draft.items.length > 0) {
               setItems(draft.items);
+              if (draft.prefeituraItems && draft.prefeituraItems.length > 0) {
+                setPrefeituraItems(draft.prefeituraItems);
+              }
               if (draft.title) setTitle(draft.title);
               if (draft.fileName) setFileName(draft.fileName);
               if (draft.rawRows && Array.isArray(draft.rawRows)) {
@@ -426,9 +431,40 @@ export default function NovaOrdemPage() {
         });
       }
 
+      // Enriquece itens da Prefeitura
+      let enrichedPrefeitura: ProcessedStudentItem[] = (result.prefeituraItems || []).map((item) => {
+        if (activeBaseContratos) {
+          const matchedEducator = lookupEducatorInBase(
+            {
+              studentName: item.studentName,
+              contractNumber: item.contractNumber,
+              courseName: item.courseName,
+              rawSubjectName: item.rawSubjectName,
+            },
+            activeBaseContratos
+          );
+          if (matchedEducator) {
+            return { ...item, educatorName: matchedEducator };
+          }
+        }
+        return item;
+      });
+
+      if (activeControlePedagogico) {
+        enrichedPrefeitura = enrichItemsWithPedagogicalSchedule(enrichedPrefeitura, activeControlePedagogico).items;
+      }
+
+      if (currentExcluded.size > 0) {
+        enrichedPrefeitura = enrichedPrefeitura.filter((item) => {
+          const fp = item.duplicateFingerprint || createDuplicateFingerprint(item.studentName, item.subjectName);
+          return !currentExcluded.has(fp);
+        });
+      }
+
       const duplicateAnalysis = analyzeDuplicates(enrichedItems, historicalMap);
 
       setItems(duplicateAnalysis.items);
+      setPrefeituraItems(enrichedPrefeitura);
       setInternalDuplicatesCount(duplicateAnalysis.internalDuplicatesCount);
       setHistoricalDuplicatesCount(duplicateAnalysis.historicalDuplicatesCount);
       setCrossedEducatorsCount(crossedCount);
@@ -532,9 +568,40 @@ export default function NovaOrdemPage() {
         });
       }
 
+      // Enriquece itens da Prefeitura
+      let enrichedPrefeitura: ProcessedStudentItem[] = (result.prefeituraItems || []).map((item) => {
+        if (activeBaseContratos) {
+          const matchedEducator = lookupEducatorInBase(
+            {
+              studentName: item.studentName,
+              contractNumber: item.contractNumber,
+              courseName: item.courseName,
+              rawSubjectName: item.rawSubjectName,
+            },
+            activeBaseContratos
+          );
+          if (matchedEducator) {
+            return { ...item, educatorName: matchedEducator };
+          }
+        }
+        return item;
+      });
+
+      if (activeControlePedagogico) {
+        enrichedPrefeitura = enrichItemsWithPedagogicalSchedule(enrichedPrefeitura, activeControlePedagogico).items;
+      }
+
+      if (currentExcluded.size > 0) {
+        enrichedPrefeitura = enrichedPrefeitura.filter((item) => {
+          const fp = item.duplicateFingerprint || createDuplicateFingerprint(item.studentName, item.subjectName);
+          return !currentExcluded.has(fp);
+        });
+      }
+
       const duplicateAnalysis = analyzeDuplicates(enrichedItems, historicalMap);
 
       setItems(duplicateAnalysis.items);
+      setPrefeituraItems(enrichedPrefeitura);
       setInternalDuplicatesCount(duplicateAnalysis.internalDuplicatesCount);
       setHistoricalDuplicatesCount(duplicateAnalysis.historicalDuplicatesCount);
       setCrossedEducatorsCount(crossedCount);
@@ -766,7 +833,7 @@ export default function NovaOrdemPage() {
 
   // Exclusão manual de aluno individual na tabela de inspeção
   const handleRemoveItem = (id: string) => {
-    const itemToRemove = items.find((item) => item.id === id);
+    const itemToRemove = [...items, ...prefeituraItems].find((item) => item.id === id);
     if (itemToRemove) {
       const fp = itemToRemove.duplicateFingerprint || createDuplicateFingerprint(itemToRemove.studentName, itemToRemove.subjectName);
       setExcludedFingerprints((prev) => {
@@ -777,6 +844,7 @@ export default function NovaOrdemPage() {
       });
     }
 
+    setPrefeituraItems((prev) => prev.filter((item) => item.id !== id));
     const remaining = items.filter((item) => item.id !== id);
     const duplicateAnalysis = analyzeDuplicates(remaining, historicalMap);
     setItems(duplicateAnalysis.items);
@@ -806,13 +874,21 @@ export default function NovaOrdemPage() {
     setHistoricalDuplicatesCount(duplicateAnalysis.historicalDuplicatesCount);
   };
 
-  // Separação de itens em Apostilas Físicas vs Apenas Código
-  const physicalItems = useMemo(() => items.filter((it) => !it.isOnlyCode), [items]);
-  const onlyCodeItems = useMemo(() => items.filter((it) => it.isOnlyCode === true), [items]);
+  // Separação de itens em Apostilas Físicas vs Apenas Código vs Prefeitura
+  const physicalItems = useMemo(
+    () => items.filter((it) => it.isOnlyCode !== true && it.isBolsistaPrefeitura !== true),
+    [items]
+  );
+  const onlyCodeItems = useMemo(
+    () => items.filter((it) => it.isOnlyCode === true && it.isBolsistaPrefeitura !== true),
+    [items]
+  );
 
   const currentCategoryItems = useMemo(() => {
-    return activeCategoryTab === 'onlyCode' ? onlyCodeItems : physicalItems;
-  }, [activeCategoryTab, onlyCodeItems, physicalItems]);
+    if (activeCategoryTab === 'onlyCode') return onlyCodeItems;
+    if (activeCategoryTab === 'prefeitura') return prefeituraItems;
+    return physicalItems;
+  }, [activeCategoryTab, onlyCodeItems, prefeituraItems, physicalItems]);
 
   // Contagem de apostilas por educador considerando a categoria ativa
   const educatorCounts = useMemo(() => {
@@ -903,7 +979,13 @@ export default function NovaOrdemPage() {
 
   // Finalização do pedido: Salva apenas os itens do educador filtrado OU todos os itens
   const handleFinalizeOrder = async (onlyFilteredEducator = false) => {
-    const itemsToSave = onlyFilteredEducator ? visibleItems : items;
+    const defaultTabItems =
+      activeCategoryTab === 'prefeitura'
+        ? prefeituraItems
+        : activeCategoryTab === 'onlyCode'
+        ? onlyCodeItems
+        : physicalItems;
+    const itemsToSave = onlyFilteredEducator ? visibleItems : defaultTabItems;
 
     if (itemsToSave.length === 0) {
       showAlert('Não há itens válidos para gerar o pedido.', 'warning', 'Pedido Vazio');
@@ -967,8 +1049,8 @@ export default function NovaOrdemPage() {
         class_schedule: item.classSchedule || null,
         next_subject: item.nextSubject || null,
         phone: item.phone || null,
-        delivery_status: item.isOnlyCode ? 'Apenas Código' : 'Pendente',
-        release_status: item.codigoApostila ? `Código: ${item.codigoApostila}` : (item.isOnlyCode ? 'Código Liberado' : 'Pendente'),
+        delivery_status: item.isBolsistaPrefeitura ? 'Prefeitura' : (item.isOnlyCode ? 'Apenas Código' : 'Pendente'),
+        release_status: item.isBolsistaPrefeitura ? 'Convênio Municipal' : (item.codigoApostila ? `Código: ${item.codigoApostila}` : (item.isOnlyCode ? 'Código Liberado' : 'Pendente')),
         duplicate_fingerprint: item.duplicateFingerprint,
         is_internal_duplicate: item.isInternalDuplicate,
         is_historical_duplicate: item.isHistoricalDuplicate,
@@ -980,14 +1062,19 @@ export default function NovaOrdemPage() {
       if (itemsError) throw itemsError;
 
       // Se salvou apenas um educador e ainda restam outros alunos na lista
-      if (onlyFilteredEducator && itemsToSave.length < items.length) {
+      const totalInTab = activeCategoryTab === 'prefeitura' ? prefeituraItems.length : items.length;
+      if (onlyFilteredEducator && itemsToSave.length < totalInTab) {
         const savedIds = new Set(itemsToSave.map((i) => i.id));
-        const remaining = items.filter((i) => !savedIds.has(i.id));
-
-        setItems(remaining);
+        if (activeCategoryTab === 'prefeitura') {
+          const remaining = prefeituraItems.filter((i) => !savedIds.has(i.id));
+          setPrefeituraItems(remaining);
+        } else {
+          const remaining = items.filter((i) => !savedIds.has(i.id));
+          setItems(remaining);
+        }
         setFilterEducator('all');
         showToast(
-          `Pedido ${orderNumber} criado para ${filterEducator} (${itemsToSave.length} apostilas)! Restam ${remaining.length} alunos na lista.`,
+          `Pedido ${orderNumber} criado para ${filterEducator} (${itemsToSave.length} apostilas)!`,
           'success'
         );
       } else {
@@ -1020,8 +1107,8 @@ export default function NovaOrdemPage() {
         competence_month: new Date().getMonth() + 1,
         competence_year: new Date().getFullYear(),
       };
-      await exportOrderToExcel(dummyOrder, items);
-      showToast('Planilha Excel gerada com abas "Apostilas Físicas" e "Apenas Código"!', 'success');
+      await exportOrderToExcel(dummyOrder, physicalItems, onlyCodeItems, prefeituraItems);
+      showToast('Planilha Excel gerada com abas "Apostilas Físicas", "Apenas Código" e "Prefeitura"!', 'success');
     } catch (err: any) {
       showAlert(`Erro ao gerar Excel: ${err.message}`, 'error', 'Exportação Excel');
     }
@@ -1035,6 +1122,7 @@ export default function NovaOrdemPage() {
           title,
           fileName,
           items,
+          prefeituraItems,
           rawRows,
           step,
           lessonMin,
@@ -1055,6 +1143,7 @@ export default function NovaOrdemPage() {
             title,
             fileName,
             items,
+            prefeituraItems,
             step,
             lessonMin,
             lessonMax,
@@ -1102,6 +1191,7 @@ export default function NovaOrdemPage() {
         try {
           localStorage.removeItem('microlins_draft_nova_ordem');
           setItems([]);
+          setPrefeituraItems([]);
           setRawRows([]);
           setFileName('');
           setRawBuffer(null);
@@ -1138,7 +1228,14 @@ export default function NovaOrdemPage() {
 
   // Abre os dados importados no editor de Pedido Manual para edição livre de linhas
   const handleEditInManualOrder = () => {
-    const targetItems = filterEducator !== 'all' && filterEducator !== '__unassigned__' ? visibleItems : items;
+    const targetItems =
+      filterEducator !== 'all' && filterEducator !== '__unassigned__'
+        ? visibleItems
+        : activeCategoryTab === 'prefeitura'
+        ? prefeituraItems
+        : activeCategoryTab === 'onlyCode'
+        ? onlyCodeItems
+        : physicalItems;
     if (targetItems.length === 0) {
       showAlert('Não há itens válidos para editar no Pedido Manual.', 'warning', 'Atenção');
       return;
@@ -1715,6 +1812,32 @@ export default function NovaOrdemPage() {
                   {onlyCodeItems.length}
                 </span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveCategoryTab('prefeitura');
+                  setFilterEducator('all');
+                }}
+                className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
+                  activeCategoryTab === 'prefeitura'
+                    ? 'bg-emerald-700 text-white shadow-sm'
+                    : 'text-emerald-800 hover:text-emerald-950 hover:bg-emerald-100/60'
+                }`}
+              >
+                <Building2 className="w-4 h-4" />
+                <span>Prefeitura</span>
+                <span
+                  className={`text-[11px] px-2 py-0.5 rounded-full font-extrabold ${
+                    activeCategoryTab === 'prefeitura'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                  }`}
+                >
+                  {prefeituraItems.length}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
@@ -1745,6 +1868,8 @@ export default function NovaOrdemPage() {
                 <span>Alunos para impressão e pedido de material físico</span>
               ) : activeCategoryTab === 'onlyCode' ? (
                 <span className="text-amber-800 font-medium">Alunos com liberação do código da apostila no sistema e sem entrega física</span>
+              ) : activeCategoryTab === 'prefeitura' ? (
+                <span className="text-emerald-800 font-medium">Alunos do convênio municipal (Windows e Word) sem pedido de material físico</span>
               ) : (
                 <span className="text-purple-900 font-medium">Cronograma e estimativa de compras de apostilas até 4 meses</span>
               )}
@@ -1775,7 +1900,7 @@ export default function NovaOrdemPage() {
                   onClick={() => setFilterEducator('all')}
                   className="text-[11px] text-[#0f3b7d] hover:underline font-semibold"
                 >
-                  Mostrar todos os educadores ({items.length})
+                  Mostrar todos os educadores ({currentCategoryItems.length})
                 </button>
               )}
             </div>
@@ -1797,7 +1922,7 @@ export default function NovaOrdemPage() {
                     filterEducator === 'all' ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-700'
                   }`}
                 >
-                  {items.length}
+                  {currentCategoryItems.length}
                 </span>
               </button>
 
@@ -1875,7 +2000,7 @@ export default function NovaOrdemPage() {
               </span>
               {filterEducator !== 'all' && (
                 <span className="text-slate-500 font-normal">
-                  (de {items.length} totais)
+                  (de {currentCategoryItems.length} na aba)
                 </span>
               )}
             </div>
@@ -2191,10 +2316,10 @@ export default function NovaOrdemPage() {
           <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-slate-100">
             <div className="text-xs text-slate-500">
               Total na visualização:{' '}
-              <strong className="text-slate-900">{visibleItems.length} apostilas</strong>
-              {items.length !== visibleItems.length && (
+              <strong className="text-slate-900">{visibleItems.length} {visibleItems.length === 1 ? 'aluno' : 'alunos'}</strong>
+              {currentCategoryItems.length !== visibleItems.length && (
                 <span className="text-slate-400 ml-1">
-                  (de {items.length} totais na planilha)
+                  (de {currentCategoryItems.length} na aba)
                 </span>
               )}
               {filterEducator !== 'all' && filterEducator !== '__unassigned__' && (
@@ -2232,7 +2357,7 @@ export default function NovaOrdemPage() {
                 type="button"
                 onClick={handleExportExcelPreview}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-emerald-600 bg-white text-emerald-700 font-bold text-xs hover:bg-emerald-50 transition-all shadow-xs"
-                title="Exportar planilha Excel com abas Apostilas Físicas e Apenas Código"
+                title="Exportar planilha Excel com abas Apostilas Físicas, Apenas Código e Prefeitura"
               >
                 <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
                 <span>Exportar Excel (.xlsx)</span>
@@ -2258,7 +2383,7 @@ export default function NovaOrdemPage() {
               {/* Botão de Finalizar Todo o Pedido Geral */}
               <button
                 type="button"
-                disabled={isSaving || items.length === 0}
+                disabled={isSaving || (activeCategoryTab === 'prefeitura' ? prefeituraItems.length === 0 : items.length === 0)}
                 onClick={() => handleFinalizeOrder(false)}
                 className={`inline-flex items-center gap-2 px-6 py-2.5 rounded-xl font-bold text-xs shadow-md transition-all disabled:opacity-50 ${
                   filterEducator !== 'all' && filterEducator !== '__unassigned__'
@@ -2270,6 +2395,8 @@ export default function NovaOrdemPage() {
                 <span>
                   {isSaving
                     ? 'Gravando no Supabase...'
+                    : activeCategoryTab === 'prefeitura'
+                    ? `Finalizar Lista Prefeitura (${prefeituraItems.length})`
                     : `Finalizar Todas as Apostilas (${items.length})`}
                 </span>
               </button>
