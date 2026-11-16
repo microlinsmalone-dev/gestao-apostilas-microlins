@@ -188,7 +188,7 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
       expect(prefeituraNames).not.toContain('andrey henrique de arruda rosaboni');
     });
 
-    it('deve incluir todos os 19 bolsistas da prefeitura quando todas as aulas forem selecionadas', () => {
+    it('deve incluir apenas bolsistas da prefeitura que ainda NÃO receberam apostila física nem código prévio', () => {
       if (!fs.existsSync(fixturePath)) return;
 
       const buffer = fs.readFileSync(fixturePath);
@@ -205,11 +205,19 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
 
       expect(parsedAllLessons.prefeituraItems).toBeDefined();
       const prefeituraNames = parsedAllLessons.prefeituraItems!.map((i) => i.studentName.toLowerCase());
-      expect(prefeituraNames).toContain('henrique qualito de oliveira');
-      expect(prefeituraNames).toContain('monica aparecida fraguas');
-      expect(prefeituraNames).toContain('lucas henrique telbis severino');
+
+      // Alunos que AINDA NÃO receberam apostila física nem código devem constar na aba
       expect(prefeituraNames).toContain('adrian da silva souza');
-      // Educadores excluídos
+      expect(prefeituraNames).toContain('kalleb farina');
+      expect(prefeituraNames).toContain('cristiano ronaldo da silva sousa');
+
+      // Alunos que JÁ TÊM apostila física ('Sim') ou código gerado na planilha NÃO devem constar
+      expect(prefeituraNames).not.toContain('henrique qualito de oliveira');
+      expect(prefeituraNames).not.toContain('jhonys davi  ribeiro de lima');
+      expect(prefeituraNames).not.toContain('monica aparecida fraguas');
+      expect(prefeituraNames).not.toContain('lucas henrique telbis severino');
+
+      // Educadores continuam 100% excluídos
       expect(prefeituraNames).not.toContain('malone de souza');
       expect(prefeituraNames).not.toContain('pyetra alves vieira de oliveira');
       expect(prefeituraNames).not.toContain('andrey henrique de arruda rosaboni');

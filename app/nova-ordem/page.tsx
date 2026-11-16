@@ -1862,18 +1862,6 @@ export default function NovaOrdemPage() {
                 </span>
               </button>
             </div>
-
-            <div className="text-[11px] text-slate-500 px-2">
-              {activeCategoryTab === 'physical' ? (
-                <span>Alunos para impressão e pedido de material físico</span>
-              ) : activeCategoryTab === 'onlyCode' ? (
-                <span className="text-amber-800 font-medium">Alunos com liberação do código da apostila no sistema e sem entrega física</span>
-              ) : activeCategoryTab === 'prefeitura' ? (
-                <span className="text-emerald-800 font-medium">Alunos do convênio municipal (Windows e Word) sem pedido de material físico</span>
-              ) : (
-                <span className="text-purple-900 font-medium">Cronograma e estimativa de compras de apostilas até 4 meses</span>
-              )}
-            </div>
           </div>
 
           {activeCategoryTab === 'forecast' ? (
@@ -2242,13 +2230,11 @@ export default function NovaOrdemPage() {
                     >
                       <td className="py-2.5 px-3 text-slate-400 font-mono text-[11px]">{idx + 1}</td>
                       <td className="py-2.5 px-3 font-semibold text-slate-900">{item.studentName}</td>
-                      <td className="py-2.5 px-3 text-slate-800 font-medium">
+                      <td
+                        className="py-2.5 px-3 text-slate-800 font-medium"
+                        title={item.rawSubjectName !== item.subjectName ? `Origem na planilha: ${item.rawSubjectName}` : undefined}
+                      >
                         {item.subjectName}
-                        {item.rawSubjectName !== item.subjectName && (
-                          <span className="block text-[10px] text-slate-400">
-                            Origem: {item.rawSubjectName}
-                          </span>
-                        )}
                       </td>
                       <td className="py-2.5 px-3">
                         {itemEducator ? (

@@ -134,9 +134,16 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
         filteredContracts++;
         if (isBolsistaPrefeitura) {
           filteredBolsistasPrefeitura++;
-          // Se for Bolsista Prefeitura com contrato ativo, na faixa de aulas configurada e não for educador, envia para a aba Prefeitura
+          const entFisNorm = normalizeText(entregaFisica);
+          const jaTemEntregaFisica = entFisNorm === 'sim' || entFisNorm === 's';
+          const jaTemCodigo = Boolean(codigoApostilaNorm && codigoApostilaNorm.length > 0);
+
+          // Se for Bolsista Prefeitura com contrato ativo, que ainda NÃO recebeu apostila física nem código,
+          // na faixa de aulas configurada e não for educador, envia para a aba Prefeitura
           if (
             normalizeText(statusContrato) === 'ativo' &&
+            !jaTemEntregaFisica &&
+            !jaTemCodigo &&
             isLessonInRange(aulaNum, minLesson, maxLesson, allLessons) &&
             !isEducatorIgnored(aluno, options.ignoredEducators)
           ) {

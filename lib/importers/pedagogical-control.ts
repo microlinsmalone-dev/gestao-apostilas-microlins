@@ -93,6 +93,8 @@ export class PedagogicalControlImportAdapter implements ImportAdapter {
       const horaAgendamento = getVal('Horas Agendamento');
       const proximaMateriaBruta = getVal('Próxima Matéria') || getVal('Proxima Materia');
       const formacao = getVal('Formação') || getVal('Formacao') || getVal('Curso');
+      const codigoApostila = getVal('Código Apostila') || getVal('Codigo Apostila');
+      const codigoApostilaNorm = normalizeText(codigoApostila);
 
       if (!aluno || !materiaBruta) return;
 
@@ -130,9 +132,16 @@ export class PedagogicalControlImportAdapter implements ImportAdapter {
         filteredContracts++;
         if (isBolsistaPrefeitura) {
           filteredBolsistasPrefeitura++;
-          // Se for Bolsista Prefeitura com contrato ativo, na faixa de aulas configurada e não for educador, envia para a aba Prefeitura
+          const entFisNorm = normalizeText(entregaFisica);
+          const jaTemEntregaFisica = entFisNorm === 'sim' || entFisNorm === 's';
+          const jaTemCodigo = Boolean(codigoApostilaNorm && codigoApostilaNorm.length > 0);
+
+          // Se for Bolsista Prefeitura com contrato ativo, que ainda NÃO recebeu apostila física nem código,
+          // na faixa de aulas configurada e não for educador, envia para a aba Prefeitura
           if (
             normalizeText(statusContrato) === 'ativo' &&
+            !jaTemEntregaFisica &&
+            !jaTemCodigo &&
             isLessonInRange(aulaNum, minLesson, maxLesson, allLessons) &&
             !isEducatorIgnored(aluno, options.ignoredEducators)
           ) {
@@ -148,7 +157,7 @@ export class PedagogicalControlImportAdapter implements ImportAdapter {
               educatorName: '',
               contractNumber: contrato,
               currentLesson: aulaNum,
-              codigoApostila: undefined,
+              codigoApostila: codigoApostilaNorm || undefined,
               isOnlyCode: false,
               isBolsistaPrefeitura: true,
               duplicateFingerprint: createDuplicateFingerprint(aluno, materiaLimpa),
