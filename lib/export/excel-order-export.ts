@@ -180,26 +180,32 @@ export function buildOrderWorkbook(
 ): any {
   const cleanTitle = (order.title || 'ENTREGA DE MATERIAL').toUpperCase();
 
-  // Identifica itens de Apenas Código vs Apostilas Físicas vs Prefeitura
+  const isPrefeituraItem = (it: any) =>
+    it.isBolsistaPrefeitura === true ||
+    it.delivery_status === 'Prefeitura' ||
+    it.release_status === 'Convênio Municipal';
+
+  const isCodeItem = (it: any) =>
+    it.isOnlyCode === true ||
+    it.delivery_status === 'Apenas Código' ||
+    (it.release_status && String(it.release_status).startsWith('Código:'));
+
   let physicalItems: any[] = [];
   let codeItems: any[] = [];
-  let prefeituraItems: any[] = prefeituraItemsParam ? [...prefeituraItemsParam] : [];
+  let prefeituraItems: any[] = [];
 
-  if (onlyCodeItemsParam && onlyCodeItemsParam.length > 0) {
-    physicalItems = items.filter((it: any) => !it.isExcluded && !it.isBolsistaPrefeitura);
-    codeItems = onlyCodeItemsParam.filter((it: any) => !it.isExcluded);
+  // Se as listas específicas forem passadas como parâmetros dedicados (ex: tela de Nova Ordem)
+  if (onlyCodeItemsParam !== undefined || prefeituraItemsParam !== undefined) {
+    physicalItems = (items || []).filter((it: any) => !it.isExcluded && !isPrefeituraItem(it) && !isCodeItem(it));
+    codeItems = (onlyCodeItemsParam || []).filter((it: any) => !it.isExcluded);
+    prefeituraItems = (prefeituraItemsParam || []).filter((it: any) => !it.isExcluded);
   } else {
-    items.forEach((item: any) => {
+    // Caso contrário (ex: Histórico de Pedidos com itens salvos no banco), particiona os itens pelos metadados
+    (items || []).forEach((item: any) => {
       if (item.isExcluded) return;
-      if (item.isBolsistaPrefeitura) {
+      if (isPrefeituraItem(item)) {
         prefeituraItems.push(item);
-        return;
-      }
-      const isOnlyCode =
-        item.isOnlyCode === true ||
-        item.delivery_status === 'Apenas Código' ||
-        (item.release_status && String(item.release_status).startsWith('Código:'));
-      if (isOnlyCode) {
+      } else if (isCodeItem(item)) {
         codeItems.push(item);
       } else {
         physicalItems.push(item);

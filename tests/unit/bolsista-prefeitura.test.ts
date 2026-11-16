@@ -239,5 +239,54 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
       expect(wsPref).toBeDefined();
       expect(wsPref['B5'].v).toBe('Henrique Qualito');
     });
+
+    it('deve gerar as 3 abas corretamente a partir de uma lista única do histórico de pedidos (Supabase order_items)', () => {
+      const order: any = {
+        id: 'ord_hist_1',
+        title: 'ENTREGA DE MATERIAL - HISTORICO',
+        competence_month: 11,
+        competence_year: 2026,
+      };
+
+      const unifiedDbItems: any[] = [
+        { student_name: 'João Silva', subject_name: 'Excel 2021', educator_name: 'Cleber', delivery_status: 'Pendente', release_status: 'Pendente' },
+        { student_name: 'Douglas Henrique', subject_name: 'Illustrator', educator_name: 'Malone', delivery_status: 'Apenas Código', release_status: 'Código: COD999' },
+        { student_name: 'Henrique Qualito', subject_name: 'Word 2021', educator_name: 'Cleber', delivery_status: 'Prefeitura', release_status: 'Convênio Municipal' },
+      ];
+
+      // Exportação chamada pelo Histórico com apenas (order, unifiedDbItems)
+      const wb = buildOrderWorkbook(order, unifiedDbItems);
+      expect(wb.SheetNames).toContain('Apostilas Físicas');
+      expect(wb.SheetNames).toContain('Apenas Código');
+      expect(wb.SheetNames).toContain('Prefeitura');
+
+      const wsPhys = wb.Sheets['Apostilas Físicas'];
+      expect(wsPhys['B5'].v).toBe('João Silva');
+
+      const wsCode = wb.Sheets['Apenas Código'];
+      expect(wsCode['B5'].v).toBe('Douglas Henrique');
+
+      const wsPref = wb.Sheets['Prefeitura'];
+      expect(wsPref['B5'].v).toBe('Henrique Qualito');
+    });
+
+    it('deve gerar aba Prefeitura mesmo quando onlyCodeItems for um array vazio []', () => {
+      const order: any = {
+        id: 'ord_no_code',
+        title: 'PEDIDO SEM APENAS CODIGO',
+      };
+      const physicalItems: any[] = [
+        { studentName: 'João Silva', subjectName: 'Excel 2021' },
+      ];
+      const onlyCodeItems: any[] = [];
+      const prefeituraItems: any[] = [
+        { studentName: 'Henrique Qualito', subjectName: 'Word 2021' },
+      ];
+
+      const wb = buildOrderWorkbook(order, physicalItems, onlyCodeItems, prefeituraItems);
+      expect(wb.SheetNames).toContain('Apostilas Físicas');
+      expect(wb.SheetNames).toContain('Apenas Código');
+      expect(wb.SheetNames).toContain('Prefeitura');
+    });
   });
 });
