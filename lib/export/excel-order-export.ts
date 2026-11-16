@@ -223,8 +223,8 @@ export function buildOrderWorkbook(
   const wsCode = buildOrderWorksheet(`${cleanTitle} - APENAS CÓDIGO`, codeItems, true);
   XLSX.utils.book_append_sheet(wb, wsCode, 'Apenas Código');
 
-  // 3. Aba Terciária: Prefeitura (se houver alunos da prefeitura)
-  if (prefeituraItems.length > 0) {
+  // 3. Aba Terciária: Prefeitura (se houver alunos da prefeitura ou quando listas específicas forem fornecidas)
+  if (prefeituraItemsParam !== undefined || prefeituraItems.length > 0) {
     const wsPrefeitura = buildOrderWorksheet(`${cleanTitle} - CONVÊNIO PREFEITURA`, prefeituraItems, false);
     XLSX.utils.book_append_sheet(wb, wsPrefeitura, 'Prefeitura');
   }

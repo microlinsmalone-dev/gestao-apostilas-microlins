@@ -32,6 +32,28 @@ describe('Exclusão de Nomes & Educadores', () => {
     expect(isEducatorIgnored('ELOIZA ANTÔNIO PIANTA DE OLIVEIRA', ['Antonio'])).toBe(false);
   });
 
+  it('não deve excluir alunos reais cujos nomes ou sobrenomes sejam substrings ou palavras isoladas do educador', () => {
+    // Aluna Rosa não deve colidir com Rosaboni
+    expect(isEducatorIgnored('Rosa', educators)).toBe(false);
+    expect(isEducatorIgnored('Rosa Maria', educators)).toBe(false);
+
+    // Sobrenomes e nomes do meio comuns
+    expect(isEducatorIgnored('Henrique', educators)).toBe(false);
+    expect(isEducatorIgnored('Souza', educators)).toBe(false);
+    expect(isEducatorIgnored('Oliveira', educators)).toBe(false);
+    expect(isEducatorIgnored('Messias', educators)).toBe(false);
+    expect(isEducatorIgnored('Arruda', educators)).toBe(false);
+    expect(isEducatorIgnored('Alves', educators)).toBe(false);
+    expect(isEducatorIgnored('Lucas Arruda', educators)).toBe(false);
+    expect(isEducatorIgnored('Henrique de Arruda', educators)).toBe(false);
+
+    // Variações de contas de teste com 2+ palavras iniciais do educador devem ser capturadas
+    expect(isEducatorIgnored('Cleber Messias', educators)).toBe(true);
+    expect(isEducatorIgnored('Pyetra Alves', educators)).toBe(true);
+    expect(isEducatorIgnored('Andrey Henrique', educators)).toBe(true);
+    expect(isEducatorIgnored('Malone de Souza - Teste', educators)).toBe(true);
+  });
+
   it('deve usar DEFAULT_IGNORED_EDUCATORS quando a lista não for fornecida', () => {
     expect(isEducatorIgnored('Cleber Messias Macedo')).toBe(true);
     expect(isEducatorIgnored('Malone de Souza')).toBe(true);

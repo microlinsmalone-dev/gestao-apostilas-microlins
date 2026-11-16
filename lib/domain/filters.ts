@@ -24,8 +24,13 @@ export function isWindowsOrWordSubject(subjectName: string): boolean {
   // Remove prefixos numéricos como '161869_' ou '878_'
   const clean = sNorm.replace(/^\d+[\s_-]*/, '').trim();
 
-  const isWin = clean.includes('windows') || clean.startsWith('win');
-  const isWrd = clean.includes('word');
+  // WordPress é módulo de desenvolvimento web / design, não o editor de texto Word da Microsoft
+  if (clean.includes('wordpress')) {
+    return false;
+  }
+
+  const isWin = /\bwindows\b/.test(clean) || /\bwin\s*(10|11|\d+)?\b/.test(clean);
+  const isWrd = /\bword\b/.test(clean) || /\bword\s*(20\d\d|\d+|m[oó]dulo)?\b/.test(clean);
 
   return isWin || isWrd;
 }
@@ -140,6 +145,7 @@ export function isEducatorIgnored(studentName: string, ignoredEducators?: string
     : DEFAULT_IGNORED_EDUCATORS;
 
   const studentNorm = normalizeText(studentName);
+  const studentWords = studentNorm.split(' ').filter(Boolean);
 
   for (const educator of list) {
     const educNorm = normalizeText(educator);
@@ -150,12 +156,20 @@ export function isEducatorIgnored(studentName: string, ignoredEducators?: string
       return true;
     }
 
-    // 2. Se o educador/nome cadastrado tiver 2 ou mais palavras (ex: "Malone de Souza", "Antonio Fagner dos Santos Silva", "Cleber Messias Macedo"),
-    // permite match composto bidirecional.
     const educWords = educNorm.split(' ').filter(Boolean);
+
+    // 2. Se o educador/nome cadastrado tiver 2 ou mais palavras (ex: "Malone de Souza", "Cleber Messias Macedo"):
+    // - O aluno contém o nome completo oficial do educador (ex: "Prof. Cleber Messias Macedo", "Malone de Souza Teste")
+    // - OU o educador começa com o nome do aluno (ex: "Cleber Messias" ou "Malone"), protegendo contra primeiros nomes ultra-comuns
     if (educWords.length >= 2) {
-      if (studentNorm.includes(educNorm) || educNorm.includes(studentNorm)) {
+      if (studentNorm.includes(educNorm)) {
         return true;
+      }
+      if (educNorm.startsWith(studentNorm + ' ')) {
+        const ultraCommonFirstNames = ['antonio', 'maria', 'jose', 'joao', 'ana', 'pedro', 'lucas', 'gabriel'];
+        if (studentWords.length >= 2 || !ultraCommonFirstNames.includes(studentNorm)) {
+          return true;
+        }
       }
     } else if (educWords.length === 1) {
       // 3. Se for apenas 1 palavra (ex: "Malone", "Pyetra", "Andrey", "Cleber"):

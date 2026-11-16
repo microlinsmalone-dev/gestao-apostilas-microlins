@@ -134,8 +134,12 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
         filteredContracts++;
         if (isBolsistaPrefeitura) {
           filteredBolsistasPrefeitura++;
-          // Se for Bolsista Prefeitura e estiver na faixa de aulas configurada e não for educador, envia para a aba Prefeitura
-          if (isLessonInRange(aulaNum, minLesson, maxLesson, allLessons) && !isEducatorIgnored(aluno, options.ignoredEducators)) {
+          // Se for Bolsista Prefeitura com contrato ativo, na faixa de aulas configurada e não for educador, envia para a aba Prefeitura
+          if (
+            normalizeText(statusContrato) === 'ativo' &&
+            isLessonInRange(aulaNum, minLesson, maxLesson, allLessons) &&
+            !isEducatorIgnored(aluno, options.ignoredEducators)
+          ) {
             const materiaLimpa = cleanSubject(materiaBruta);
             prefeituraItems.push({
               id: `pref_${index + 1}`,

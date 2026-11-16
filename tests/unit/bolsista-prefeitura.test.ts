@@ -6,7 +6,7 @@ import {
   classifyBolsistaStudent,
   isEligibleContract,
 } from '../../lib/domain/filters';
-import { parseSpreadsheetBuffer } from '../../lib/importers';
+import { parseSpreadsheetBuffer, parseSpreadsheetRows } from '../../lib/importers';
 import { buildOrderWorkbook } from '../../lib/export/excel-order-export';
 
 describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
@@ -31,6 +31,9 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
       expect(isWindowsOrWordSubject('161857_Adobe Photoshop - Creative Cloud - Módulo I')).toBe(false);
       expect(isWindowsOrWordSubject('162100_Canva')).toBe(false);
       expect(isWindowsOrWordSubject('Digitação')).toBe(false);
+      // Casos com 'word' como substring mas que NÃO são Microsoft Word
+      expect(isWindowsOrWordSubject('Desenvolvimento Web - WordPress')).toBe(false);
+      expect(isWindowsOrWordSubject('WordPress')).toBe(false);
     });
   });
 
@@ -287,6 +290,61 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
       expect(wb.SheetNames).toContain('Apostilas Físicas');
       expect(wb.SheetNames).toContain('Apenas Código');
       expect(wb.SheetNames).toContain('Prefeitura');
+    });
+
+    it('deve gerar as 3 abas oficiais quando prefeituraItems for passado como array vazio []', () => {
+      const order: any = {
+        id: 'ord_tri_empty_pref',
+        title: 'PEDIDO TRI-ABA SEM PREFEITURA',
+      };
+      const physicalItems: any[] = [
+        { studentName: 'João Silva', subjectName: 'Excel 2021' },
+      ];
+      const onlyCodeItems: any[] = [
+        { studentName: 'Douglas Henrique', subjectName: 'Illustrator' },
+      ];
+      const prefeituraItems: any[] = [];
+
+      const wb = buildOrderWorkbook(order, physicalItems, onlyCodeItems, prefeituraItems);
+      expect(wb.SheetNames).toContain('Apostilas Físicas');
+      expect(wb.SheetNames).toContain('Apenas Código');
+      expect(wb.SheetNames).toContain('Prefeitura');
+    });
+  });
+
+  describe('Proteção contra contratos inativos na aba Prefeitura', () => {
+    it('não deve incluir alunos de convênio prefeitura com status de contrato Cancelado na aba prefeitura', () => {
+      const rows = [
+        {
+          Aluno: 'Aluno Cancelado Prefeitura',
+          Matéria: 'Word 2021',
+          'Status Matéria': 'Ativo',
+          'Status Contrato': 'Cancelado',
+          'Tipo Contrato': 'Bolsista',
+          'Aula Atual': 4,
+          'Entrega Física': 'Não',
+        },
+        {
+          Aluno: 'Aluno Ativo Prefeitura',
+          Matéria: 'Word 2021',
+          'Status Matéria': 'Ativo',
+          'Status Contrato': 'Ativo',
+          'Tipo Contrato': 'Bolsista',
+          'Aula Atual': 4,
+          'Entrega Física': 'Não',
+        },
+      ];
+
+      const parsed = parseSpreadsheetRows(rows, {
+        lessonMin: 4,
+        lessonMax: 6,
+        excludedContractTypes: ['Bolsista Prefeitura'],
+      });
+
+      expect(parsed.prefeituraItems).toBeDefined();
+      const prefNames = parsed.prefeituraItems!.map((it: any) => it.studentName);
+      expect(prefNames).toContain('Aluno Ativo Prefeitura');
+      expect(prefNames).not.toContain('Aluno Cancelado Prefeitura');
     });
   });
 });
