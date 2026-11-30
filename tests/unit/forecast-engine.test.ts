@@ -525,4 +525,85 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
     expect(w3?.totalWorkbooks).toBe(1);
     expect(w3?.cumulativeWorkbooks).toBe(4); // Imediato + Sem 1 + Sem 2 + Sem 3 = 4
   });
+
+  describe('Previsão de Próxima Matéria (Ciclo 2) e Sobrescrita Personalizada (ex: Henry Pereira Roca)', () => {
+    const catalog = getDefaultCourseDurations();
+
+    // Grade do aluno Henry Pereira Roca com 10 matérias de Capacitação
+    const henryRows = [
+      {
+        studentName: 'HENRY PEREIRA ROCA',
+        courseName: '26810_CAPACITAÇÃO [DINÂMICA]',
+        rawSubjectName: '161869_Windows 11',
+        currentLesson: 12, // Matéria atual em andamento (total 16 aulas)
+        startDate: '2026-10-03',
+        physicalDelivery: 'Sim',
+      },
+      {
+        studentName: 'HENRY PEREIRA ROCA',
+        courseName: '26810_CAPACITAÇÃO [DINÂMICA]',
+        rawSubjectName: '161870_Word 2021',
+        currentLesson: 1, // Não iniciada na ordem padrão do sistema
+        physicalDelivery: 'Não',
+      },
+      {
+        studentName: 'HENRY PEREIRA ROCA',
+        courseName: '26810_CAPACITAÇÃO [DINÂMICA]',
+        rawSubjectName: '910_Desenvolvimento de Games',
+        currentLesson: 1, // Não iniciada
+        physicalDelivery: 'Não',
+      },
+    ];
+
+    it('deve projetar Word por padrão porque Word é a primeira matéria não iniciada da lista da planilha', () => {
+      const res = computeStudentsForecast({
+        rawOrProcessedItems: henryRows,
+        coursesConfig: catalog,
+        frequencyConfigs: { 'henry pereira roca': 2 },
+      });
+
+      const proxima = res.forecastItems.find(
+        (i) => i.studentName === 'HENRY PEREIRA ROCA' && i.stage === 'proxima'
+      );
+      expect(proxima).toBeDefined();
+      expect(proxima?.subjectName).toBe('Word 2021');
+      expect(proxima?.availableUpcomingSubjects).toContain('Desenvolvimento de Games');
+    });
+
+    it('deve respeitar a seleção personalizada (customNextSubjects) e projetar Desenvolvimento de Games', () => {
+      const res = computeStudentsForecast({
+        rawOrProcessedItems: henryRows,
+        coursesConfig: catalog,
+        frequencyConfigs: { 'henry pereira roca': 2 },
+        customNextSubjects: {
+          'henry pereira roca': 'Desenvolvimento de Games',
+        },
+      });
+
+      const proxima = res.forecastItems.find(
+        (i) => i.studentName === 'HENRY PEREIRA ROCA' && i.stage === 'proxima'
+      );
+      expect(proxima).toBeDefined();
+      expect(proxima?.subjectName).toBe('Desenvolvimento de Games');
+      expect(proxima?.isCustomNextSubject).toBe(true);
+    });
+
+    it('deve respeitar a próxima matéria vinda do Controle Pedagógico (studentNextSubjectMap)', () => {
+      const pedMap = new Map<string, string>();
+      pedMap.set('henry pereira roca', 'Desenvolvimento de Games');
+
+      const res = computeStudentsForecast({
+        rawOrProcessedItems: henryRows,
+        coursesConfig: catalog,
+        frequencyConfigs: { 'henry pereira roca': 2 },
+        studentNextSubjectMap: pedMap,
+      });
+
+      const proxima = res.forecastItems.find(
+        (i) => i.studentName === 'HENRY PEREIRA ROCA' && i.stage === 'proxima'
+      );
+      expect(proxima).toBeDefined();
+      expect(proxima?.subjectName).toBe('Desenvolvimento de Games');
+    });
+  });
 });

@@ -45,16 +45,26 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
       expect(
         classifyBolsistaStudent(['Word 2021'], 'PREFEITURA MUNICIPAL')
       ).toBe('prefeitura');
+      expect(
+        classifyBolsistaStudent(['161869_Windows 11', '161870_Word 2021'], 'Prefeitura Municipal')
+      ).toBe('prefeitura');
     });
 
-    it('deve classificar como prefeitura se todas as matérias forem Windows e Word', () => {
+    it('NÃO deve classificar como prefeitura se o responsável não contiver "Prefeitura", mesmo cursando apenas Windows e Word (ex: Melissa Hazel)', () => {
+      // Melissa Hazel com mãe Rita de Cássia Hayashi
+      expect(
+        classifyBolsistaStudent(['161869_Windows 11', '161870_Word 2021'], 'Rita de Cássia Hayashi')
+      ).toBe('regular');
+
+      // Aluno com responsável Alex Sousa
       expect(
         classifyBolsistaStudent(['161869_Windows 11', '161870_Word 2021'], 'Alex Sousa')
-      ).toBe('prefeitura');
+      ).toBe('regular');
 
+      // Aluno sem responsável informado
       expect(
         classifyBolsistaStudent(['Microsoft Windows 10', 'Microsoft Word 2016'])
-      ).toBe('prefeitura');
+      ).toBe('regular');
     });
 
     it('deve classificar como regular se o aluno possuir módulos fora de Windows e Word', () => {
@@ -143,7 +153,7 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
   describe('Integração com arquivo real Modelo Real de Entrega de Apostila.xls', () => {
     const fixturePath = path.resolve(process.cwd(), 'tests/fixtures/Modelo Real de Entrega de Apostila.xls');
 
-    it('deve suprimir os bolsistas da prefeitura e preservar os bolsistas regulares', () => {
+    it('deve preservar bolsistas regulares e só classificar como prefeitura quem tem prefeitura no responsável', () => {
       if (!fs.existsSync(fixturePath)) return;
 
       const buffer = fs.readFileSync(fixturePath);
@@ -158,69 +168,76 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
         }
       );
 
-      // Total de itens elegíveis: 34 (alunos reais com exclusão dos educadores e bolsistas prefeitura)
-      expect(parsedWithPrefeituraExcluded.eligibleItems.length).toBe(34);
-      expect(parsedWithPrefeituraExcluded.filteredOutBolsistasPrefeituraCount).toBeGreaterThan(0);
-
-      // Garante que alunos da Prefeitura como Henrique Qualito e Monica Fraguas NÃO entraram
-      const studentNames = parsedWithPrefeituraExcluded.eligibleItems.map((i) => i.studentName.toLowerCase());
-      expect(studentNames).not.toContain('henrique qualito de oliveira');
-      expect(studentNames).not.toContain('monica aparecida fraguas');
-      expect(studentNames).not.toContain('lucas henrique telbis severino');
+      // Total de itens elegíveis: 38 (alunos reais com exclusão dos educadores; bolsistas sem prefeitura no responsável são mantidos)
+      expect(parsedWithPrefeituraExcluded.eligibleItems.length).toBe(38);
 
       // Garante que educadores como Malone, Pyetra e Andrey foram devidamente filtrados
+      const studentNames = parsedWithPrefeituraExcluded.eligibleItems.map((i) => i.studentName.toLowerCase());
       expect(studentNames).not.toContain('malone de souza');
       expect(studentNames).not.toContain('pyetra alves vieira de oliveira');
       expect(studentNames).not.toContain('andrey henrique de arruda rosaboni');
-      expect(studentNames).not.toContain('rosilene aparecida caliman');
 
-      // Garante que bolsistas regulares reais (ex: Naualy) entraram
+      // Garante que bolsistas regulares reais (ex: Naualy) continuam dentro
       expect(studentNames).toContain('naualy rogeri carrasco');
-
-      // Garante que a lista prefeituraItems foi populada com os alunos do convênio municipal na faixa de aulas
-      expect(parsedWithPrefeituraExcluded.prefeituraItems).toBeDefined();
-      expect(parsedWithPrefeituraExcluded.prefeituraItems!.length).toBeGreaterThan(0);
-      const prefeituraNames = parsedWithPrefeituraExcluded.prefeituraItems!.map((i) => i.studentName.toLowerCase());
-      expect(prefeituraNames).toContain('adrian da silva souza');
-      // Garante que nenhum educador entrou na aba prefeitura
-      expect(prefeituraNames).not.toContain('malone de souza');
-      expect(prefeituraNames).not.toContain('pyetra alves vieira de oliveira');
-      expect(prefeituraNames).not.toContain('andrey henrique de arruda rosaboni');
     });
 
-    it('deve incluir apenas bolsistas da prefeitura que ainda NÃO receberam apostila física nem código prévio', () => {
-      if (!fs.existsSync(fixturePath)) return;
-
-      const buffer = fs.readFileSync(fixturePath);
-      const parsedAllLessons = parseSpreadsheetBuffer(
-        buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength),
+    it('deve incluir na aba prefeitura apenas bolsistas cujo responsável contenha Prefeitura', () => {
+      const rows = [
         {
-          lessonMin: 1,
-          lessonMax: 99,
-          allLessons: true,
-          ignoredSubjects: ['Digitação', 'Digitacao'],
-          excludedContractTypes: ['Bolsista Prefeitura'],
-        }
-      );
+          Aluno: 'Lucas Henrique Telbis Severino',
+          Responsável: 'Prefeitura Municipal de Potirendaba',
+          Matéria: 'Word 2021',
+          'Status Matéria': 'Ativo',
+          'Status Contrato': 'Ativo',
+          'Tipo Contrato': 'Bolsista',
+          'Aula Atual': 4,
+          'Entrega Física': 'Não',
+          'Código Apostila': '',
+        },
+        {
+          Aluno: 'Melissa Hazel Tapia Hayashi',
+          Responsável: 'Rita de Cássia Hayashi',
+          Matéria: 'Word 2021',
+          'Status Matéria': 'Ativo',
+          'Status Contrato': 'Ativo',
+          'Tipo Contrato': 'Bolsista',
+          'Aula Atual': 4,
+          'Entrega Física': 'Não',
+          'Código Apostila': '',
+        },
+        {
+          Aluno: 'Adrian da Silva Souza',
+          'Responsável Legal': 'Alex Sousa',
+          Matéria: 'Windows 11',
+          'Status Matéria': 'Ativo',
+          'Status Contrato': 'Ativo',
+          'Tipo Contrato': 'Bolsista',
+          'Aula Atual': 5,
+          'Entrega Física': 'Não',
+          'Código Apostila': '',
+        },
+      ];
 
-      expect(parsedAllLessons.prefeituraItems).toBeDefined();
-      const prefeituraNames = parsedAllLessons.prefeituraItems!.map((i) => i.studentName.toLowerCase());
+      const parsed = parseSpreadsheetRows(rows, {
+        lessonMin: 1,
+        lessonMax: 99,
+        allLessons: true,
+        excludedContractTypes: ['Bolsista Prefeitura'],
+      });
 
-      // Alunos que AINDA NÃO receberam apostila física nem código devem constar na aba
-      expect(prefeituraNames).toContain('adrian da silva souza');
-      expect(prefeituraNames).toContain('kalleb farina');
-      expect(prefeituraNames).toContain('cristiano ronaldo da silva sousa');
+      expect(parsed.prefeituraItems).toBeDefined();
+      const prefeituraNames = parsed.prefeituraItems!.map((i) => i.studentName.toLowerCase());
 
-      // Alunos que JÁ TÊM apostila física ('Sim') ou código gerado na planilha NÃO devem constar
-      expect(prefeituraNames).not.toContain('henrique qualito de oliveira');
-      expect(prefeituraNames).not.toContain('jhonys davi  ribeiro de lima');
-      expect(prefeituraNames).not.toContain('monica aparecida fraguas');
-      expect(prefeituraNames).not.toContain('lucas henrique telbis severino');
+      // Lucas Henrique tem Prefeitura no responsável -> Vai para a aba Prefeitura
+      expect(prefeituraNames).toContain('lucas henrique telbis severino');
 
-      // Educadores continuam 100% excluídos
-      expect(prefeituraNames).not.toContain('malone de souza');
-      expect(prefeituraNames).not.toContain('pyetra alves vieira de oliveira');
-      expect(prefeituraNames).not.toContain('andrey henrique de arruda rosaboni');
+      // Melissa Hazel tem mãe como responsável -> NÃO vai para a aba Prefeitura, permanece regular!
+      expect(prefeituraNames).not.toContain('melissa hazel tapia hayashi');
+      expect(parsed.eligibleItems.map((i) => i.studentName.toLowerCase())).toContain('melissa hazel tapia hayashi');
+
+      // Adrian tem pai como responsável -> NÃO vai para a aba Prefeitura, permanece regular!
+      expect(prefeituraNames).not.toContain('adrian da silva souza');
+      expect(parsed.eligibleItems.map((i) => i.studentName.toLowerCase())).toContain('adrian da silva souza');
     });
 
     it('deve gerar a aba Prefeitura na exportação do Excel quando houver itens do convênio municipal', () => {
@@ -325,6 +342,7 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
       const rows = [
         {
           Aluno: 'Aluno Cancelado Prefeitura',
+          Responsável: 'Prefeitura Municipal de Potirendaba',
           Matéria: 'Word 2021',
           'Status Matéria': 'Ativo',
           'Status Contrato': 'Cancelado',
@@ -334,6 +352,7 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
         },
         {
           Aluno: 'Aluno Ativo Prefeitura',
+          Responsável: 'Prefeitura Municipal de Potirendaba',
           Matéria: 'Word 2021',
           'Status Matéria': 'Ativo',
           'Status Contrato': 'Ativo',

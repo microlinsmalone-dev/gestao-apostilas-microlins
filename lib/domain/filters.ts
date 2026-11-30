@@ -37,8 +37,8 @@ export function isWindowsOrWordSubject(subjectName: string): boolean {
 
 /**
  * Classifica se um aluno bolsista pertence ao convênio da Prefeitura:
- * - 'prefeitura': se o responsável contiver 'prefeitura' OU se todos os módulos cursados forem apenas Windows e/ou Word
- * - 'regular': se cursar ao menos uma matéria fora de Windows e Word (ex: Robótica, Games, Marketing, etc.)
+ * - 'prefeitura': APENAS se o responsável financeiro ou legal contiver 'prefeitura'
+ * - 'regular': se o responsável NÃO contiver 'prefeitura' (alunos bolsistas com apenas Windows e Word NÃO viram prefeitura automaticamente)
  */
 export function classifyBolsistaStudent(
   studentSubjects: string[],
@@ -48,12 +48,7 @@ export function classifyBolsistaStudent(
     return 'prefeitura';
   }
 
-  if (!studentSubjects || studentSubjects.length === 0) {
-    return 'prefeitura';
-  }
-
-  const allAreWinWord = studentSubjects.every((subj) => isWindowsOrWordSubject(subj));
-  return allAreWinWord ? 'prefeitura' : 'regular';
+  return 'regular';
 }
 
 /**

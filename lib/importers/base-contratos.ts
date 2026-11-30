@@ -15,6 +15,7 @@ export interface ContractBaseEntry {
   courseName?: string;
   contractType?: string;
   status?: string;
+  responsibleName?: string;
 }
 
 export interface ContractBaseAnalysis {
@@ -65,6 +66,7 @@ export function buildContractBaseAnalysis(rawRows: Record<string, unknown>[]): C
     const courseName = getVal(['Formações', 'Formacoes', 'Curso', 'Formação', 'Formacao', 'Contrato Curso']);
     const contractType = getVal(['Tipo Contrato', 'Tipo']);
     const status = getVal(['Status', 'Situação']);
+    const responsibleName = getVal(['Responsável', 'Responsavel', 'Responsável Financeiro', 'Responsável Legal', 'Nome Responsável']);
 
     if (!studentName || !educatorName) return;
 
@@ -77,6 +79,7 @@ export function buildContractBaseAnalysis(rawRows: Record<string, unknown>[]): C
       courseName: courseName || undefined,
       contractType: contractType || undefined,
       status: status || undefined,
+      responsibleName: responsibleName || undefined,
     };
 
     entries.push(entry);
@@ -154,6 +157,34 @@ export function lookupEducatorInBase(
 
       // Se não desempatou pelo curso, retorna o primeiro candidato
       return candidates[0].educatorName;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Cruza um aluno com a base de contratos para descobrir o responsável financeiro/legal.
+ */
+export function lookupResponsibleInBase(
+  student: {
+    studentName: string;
+    contractNumber?: string | null;
+  },
+  base: ContractBaseAnalysis
+): string | null {
+  if (student.contractNumber) {
+    const cleanContract = String(student.contractNumber).trim();
+    if (base.contractMap.has(cleanContract)) {
+      return base.contractMap.get(cleanContract)?.responsibleName || null;
+    }
+  }
+
+  const normName = normalizeText(student.studentName);
+  if (normName && base.nameMap.has(normName)) {
+    const candidates = base.nameMap.get(normName)!;
+    if (candidates.length > 0) {
+      return candidates[0].responsibleName || null;
     }
   }
 

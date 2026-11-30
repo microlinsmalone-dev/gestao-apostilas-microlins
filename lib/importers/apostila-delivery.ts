@@ -53,7 +53,10 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
       const aluno = getVal('Aluno');
       const mat = getVal('Matéria') || getVal('Materia');
       const contrato = getVal('Contrato');
-      const resp = getVal('Responsável') || getVal('Responsavel') || getVal('Responsável Entrega') || getVal('Responsavel Entrega');
+      // Extrai todos os campos possíveis de responsáveis (legal, financeiro, geral ou entrega)
+      const respKeys = Object.keys(row).filter((k) => /respons[aá]vel/i.test(normalizeText(k)));
+      const respVals = respKeys.map((k) => String(row[k] ?? '').trim()).filter(Boolean);
+      const resp = respVals.join(' | ') || getVal('Responsável') || getVal('Responsavel');
 
       if (aluno && mat) {
         const sKey = normalizeText(aluno);

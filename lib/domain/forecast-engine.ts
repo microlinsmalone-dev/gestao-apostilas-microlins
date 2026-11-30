@@ -340,6 +340,8 @@ export function computeStudentsForecast(params: {
   ignoredEducators?: string[]; // educadores e nomes a ignorar
   historicalMap?: Map<string, string> | Set<string>; // mapa de pedidos já salvos no histórico
   excludeHistorical?: boolean; // Se true (padrão), elimina itens já pedidos no histórico
+  customNextSubjects?: Record<string, string>; // alunoKey / trackKey -> próxima matéria personalizada
+  studentNextSubjectMap?: Map<string, string>; // mapeamento de próxima matéria vindo do controle pedagógico
 }): ForecastResult {
   const {
     rawOrProcessedItems,
@@ -352,6 +354,8 @@ export function computeStudentsForecast(params: {
     ignoredEducators,
     historicalMap,
     excludeHistorical = true,
+    customNextSubjects = {},
+    studentNextSubjectMap,
   } = params;
 
   const monthLabels = getUpcomingMonthLabels(referenceDate, horizonMonths);
@@ -408,7 +412,10 @@ export function computeStudentsForecast(params: {
         (row as any)['Contrato'] ||
         ''
     ).trim();
-    const resp = String(
+    const rowKeys = Object.keys(row as any);
+    const respKeys = rowKeys.filter((k) => /respons[aá]vel/i.test(normalizeText(k)));
+    const respVals = respKeys.map((k) => String((row as any)[k] ?? '').trim()).filter(Boolean);
+    const resp = respVals.join(' | ') || String(
       (row as any).responsible ||
         (row as any)['Responsável'] ||
         (row as any)['Responsavel'] ||
@@ -656,7 +663,8 @@ export function computeStudentsForecast(params: {
       stage: 'atual' | 'proxima',
       subjCurrentLesson: number,
       subjTotalLessons: number,
-      hasDelivery: boolean
+      hasDelivery: boolean,
+      isCustomNext = false
     ) => {
       if (targetMonthIndex < 1 || targetMonthIndex > horizonMonths) return;
 
@@ -710,6 +718,8 @@ export function computeStudentsForecast(params: {
         nextSubjectName: unstartedRows[0]?.rawSubject || '',
         hasPhysicalDelivery: hasDelivery,
         stage,
+        availableUpcomingSubjects: unstartedRows.map((u) => sanitizeRawSubject(u.rawSubject)),
+        isCustomNextSubject: isCustomNext,
         isHistoricalDuplicate,
         historicalMatchOrderTitle: historicalMatchTitle,
       });
@@ -792,12 +802,29 @@ export function computeStudentsForecast(params: {
 
         if (monthOfNext >= 1 && monthOfNext <= horizonMonths) {
           let nextSubjName = '';
+          let isCustomNext = false;
 
-          // 1. Tenta a próxima matéria informada explicitamente
-          if (actRow.nextSubjectRaw) {
-            const nextVal = isValidForecastSubject(actRow.nextSubjectRaw, coursesConfig, ignoredSubjects);
+          // 0. Verifica se há matéria personalizada pelo usuário para este aluno
+          const userCustom =
+            (customNextSubjects && courseKey && customNextSubjects[`${studentKey}:::${courseKey}`]) ||
+            (customNextSubjects && customNextSubjects[studentKey]);
+          if (userCustom) {
+            const nextVal = isValidForecastSubject(userCustom, coursesConfig, ignoredSubjects);
             if (!nextVal.isIgnored) {
-              nextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(actRow.nextSubjectRaw);
+              nextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(userCustom);
+              isCustomNext = true;
+            }
+          }
+
+          // 1. Tenta a próxima matéria informada no Controle Pedagógico ou na linha
+          if (!nextSubjName) {
+            const pedNext = studentNextSubjectMap?.get(studentKey);
+            const explicitCandidate = pedNext || actRow.nextSubjectRaw;
+            if (explicitCandidate) {
+              const nextVal = isValidForecastSubject(explicitCandidate, coursesConfig, ignoredSubjects);
+              if (!nextVal.isIgnored) {
+                nextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(explicitCandidate);
+              }
             }
           }
 
@@ -834,7 +861,8 @@ export function computeStudentsForecast(params: {
             'proxima',
             1,
             nextCourseInfo.totalLessons,
-            false
+            false,
+            isCustomNext
           );
         }
       }

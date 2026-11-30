@@ -29,6 +29,7 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  Pencil,
 } from 'lucide-react';
 import {
   CourseDurationConfig,
@@ -167,6 +168,27 @@ export function ForecastTab({
     return {};
   });
 
+  // 3. Próximas matérias personalizadas por aluno (sobrescrita do Ciclo 2)
+  const [customNextSubjects, setCustomNextSubjects] = useState<Record<string, string>>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const cached = localStorage.getItem('microlins_forecast_custom_next_subjects');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          const normalized: Record<string, string> = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            normalized[normalizeText(k)] = String(v);
+          }
+          return normalized;
+        }
+      } catch (e) {}
+    }
+    return {};
+  });
+
+  const [editingStudentItem, setEditingStudentItem] = useState<ForecastStudentItem | null>(null);
+  const [selectedNextSubject, setSelectedNextSubject] = useState<string>('');
+
   // Filtros de Pendências
   const [issueFilterStudent, setIssueFilterStudent] = useState('');
   const [issueFilterSubject, setIssueFilterSubject] = useState('');
@@ -294,6 +316,16 @@ export function ForecastTab({
     }
   };
 
+  const studentNextSubjectMap = useMemo(() => {
+    const map = new Map<string, string>();
+    currentOrderItems.forEach((it) => {
+      if (it.nextSubject && it.studentName) {
+        map.set(normalizeText(it.studentName), it.nextSubject);
+      }
+    });
+    return map;
+  }, [currentOrderItems]);
+
   // Cálculo do Motor de Previsão Multi-Meses & Multi-Ciclos
   const forecastResult = useMemo(() => {
     const itemsToProcess =
@@ -313,8 +345,10 @@ export function ForecastTab({
       ignoredEducators,
       historicalMap,
       excludeHistorical,
+      customNextSubjects,
+      studentNextSubjectMap,
     });
-  }, [sourceItems, rawRows, currentOrderItems, coursesConfig, frequencyConfigs, triggerLesson, horizonMonths, syncedIgnoredSubjects, ignoredEducators, historicalMap, excludeHistorical]);
+  }, [sourceItems, rawRows, currentOrderItems, coursesConfig, frequencyConfigs, triggerLesson, horizonMonths, syncedIgnoredSubjects, ignoredEducators, historicalMap, excludeHistorical, customNextSubjects, studentNextSubjectMap]);
 
   // Rótulos amigáveis dos meses (Mês 1 Atual, Daqui a 1 mês, Daqui a 2 meses, Daqui a 3 meses)
   const monthLabels = useMemo(() => getUpcomingMonthLabels(new Date(), horizonMonths), [horizonMonths]);
@@ -648,6 +682,59 @@ export function ForecastTab({
       return updated;
     });
     setHasUnsavedChanges(true);
+  };
+
+  // Abre o modal de alteração de próxima matéria para um aluno
+  const handleOpenChangeNextSubjectModal = (item: ForecastStudentItem) => {
+    setEditingStudentItem(item);
+    setSelectedNextSubject(item.subjectName);
+  };
+
+  // Salva a alteração de próxima matéria personalizada
+  const handleSaveCustomNextSubject = (subjectToSave: string) => {
+    if (!editingStudentItem || !subjectToSave) return;
+    const studentKey = normalizeText(editingStudentItem.studentName);
+    const courseKey = editingStudentItem.courseName ? normalizeText(editingStudentItem.courseName) : '';
+    const key = courseKey ? `${studentKey}:::${courseKey}` : studentKey;
+
+    setCustomNextSubjects((prev) => {
+      const updated = {
+        ...prev,
+        [studentKey]: subjectToSave,
+        ...(courseKey ? { [key]: subjectToSave } : {}),
+      };
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem('microlins_forecast_custom_next_subjects', JSON.stringify(updated));
+        } catch (e) {}
+      }
+      return updated;
+    });
+    setHasUnsavedChanges(true);
+    showToast(`Próxima matéria de ${editingStudentItem.studentName} atualizada para "${subjectToSave}"!`, 'success');
+    setEditingStudentItem(null);
+  };
+
+  // Restaura a próxima matéria padrão do contrato
+  const handleResetCustomNextSubject = (item: ForecastStudentItem) => {
+    const studentKey = normalizeText(item.studentName);
+    const courseKey = item.courseName ? normalizeText(item.courseName) : '';
+    const key = courseKey ? `${studentKey}:::${courseKey}` : studentKey;
+
+    setCustomNextSubjects((prev) => {
+      const updated = { ...prev };
+      delete updated[studentKey];
+      if (courseKey) delete updated[key];
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem('microlins_forecast_custom_next_subjects', JSON.stringify(updated));
+        } catch (e) {}
+      }
+      return updated;
+    });
+    setHasUnsavedChanges(true);
+    showToast(`Próxima matéria de ${item.studentName} restaurada para o padrão do contrato!`, 'info');
+    setEditingStudentItem(null);
   };
 
   // Altera total de aulas de um curso in-place
@@ -1855,8 +1942,24 @@ export function ForecastTab({
                             {item.studentName}
                           </td>
                           <td className="py-2.5 px-3">
-                            <div className="font-semibold text-slate-800 flex items-center gap-1.5">
+                            <div className="font-semibold text-slate-800 flex items-center gap-1.5 flex-wrap">
                               <span>{item.subjectName}</span>
+                              {item.stage === 'proxima' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenChangeNextSubjectModal(item)}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 transition-colors cursor-pointer"
+                                  title="Alterar próxima matéria planejada deste aluno"
+                                >
+                                  <Pencil className="w-2.5 h-2.5" />
+                                  <span>Alterar</span>
+                                </button>
+                              )}
+                              {item.isCustomNextSubject && (
+                                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-purple-50 text-purple-700 border border-purple-200">
+                                  Personalizado
+                                </span>
+                              )}
                               {item.isHistoricalDuplicate && (
                                 <span
                                   className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-50 text-rose-700 border border-rose-200"
@@ -2450,6 +2553,118 @@ export function ForecastTab({
               >
                 Entendi e Fechar
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ALTERAR PRÓXIMA MATÉRIA PLANEJADA */}
+      {editingStudentItem && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full p-6 space-y-4 animate-in fade-in zoom-in-95 duration-100">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-blue-100 text-[#0f3b7d] rounded-xl">
+                  <Pencil className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="font-bold text-slate-800 text-sm">Definir Próxima Matéria</h4>
+                  <p className="text-[11px] text-slate-500">{editingStudentItem.studentName}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingStudentItem(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              {editingStudentItem.courseName && (
+                <div className="p-2.5 bg-slate-50 rounded-xl border border-slate-200 text-slate-600">
+                  <span className="font-semibold text-slate-700">Formação / Contrato: </span>
+                  {editingStudentItem.courseName}
+                </div>
+              )}
+
+              {/* Matérias do Contrato não iniciadas */}
+              {editingStudentItem.availableUpcomingSubjects && editingStudentItem.availableUpcomingSubjects.length > 0 && (
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1.5">
+                    Matérias Não Iniciadas da Grade do Aluno:
+                  </label>
+                  <div className="grid grid-cols-1 gap-1 max-h-36 overflow-y-auto p-1.5 border border-slate-200 rounded-xl bg-slate-50">
+                    {editingStudentItem.availableUpcomingSubjects.map((subj) => (
+                      <button
+                        key={subj}
+                        type="button"
+                        onClick={() => setSelectedNextSubject(subj)}
+                        className={`text-left px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                          selectedNextSubject === subj
+                            ? 'bg-[#0f3b7d] text-white font-bold shadow-xs'
+                            : 'hover:bg-slate-200/70 text-slate-700'
+                        }`}
+                      >
+                        {subj}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Seleção Geral de Todas as Matérias do Catálogo Oficial */}
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">
+                  Ou selecione qualquer matéria do catálogo oficial:
+                </label>
+                <select
+                  value={selectedNextSubject}
+                  onChange={(e) => setSelectedNextSubject(e.target.value)}
+                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-800 outline-none focus:ring-2 focus:ring-[#0f3b7d]"
+                >
+                  <option value="">Selecione uma matéria...</option>
+                  {coursesConfig
+                    .filter((c) => c.active)
+                    .map((c) => (
+                      <option key={c.id} value={c.name}>
+                        {c.name} ({c.totalLessons} aulas)
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-3 border-t border-slate-100 shrink-0">
+              {editingStudentItem.isCustomNextSubject ? (
+                <button
+                  type="button"
+                  onClick={() => handleResetCustomNextSubject(editingStudentItem)}
+                  className="px-3 py-1.5 rounded-xl border border-rose-200 text-rose-700 font-semibold text-xs hover:bg-rose-50 cursor-pointer"
+                >
+                  Restaurar Padrão
+                </button>
+              ) : (
+                <div />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingStudentItem(null)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 text-slate-600 font-semibold text-xs hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSaveCustomNextSubject(selectedNextSubject)}
+                  disabled={!selectedNextSubject}
+                  className="px-4 py-1.5 rounded-xl bg-[#0f3b7d] text-white font-bold text-xs hover:bg-[#1e54a4] transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  Salvar Próxima Matéria
+                </button>
+              </div>
             </div>
           </div>
         </div>

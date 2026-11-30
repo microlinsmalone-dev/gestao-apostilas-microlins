@@ -164,6 +164,8 @@ export interface ForecastStudentItem {
   nextSubjectName?: string;
   hasPhysicalDelivery?: boolean;
   stage?: 'atual' | 'proxima';
+  availableUpcomingSubjects?: string[];
+  isCustomNextSubject?: boolean;
   isHistoricalDuplicate?: boolean;
   historicalMatchOrderTitle?: string;
 }
