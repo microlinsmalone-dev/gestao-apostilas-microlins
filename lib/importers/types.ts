@@ -15,6 +15,7 @@ export interface ImportOptions {
   lessonMin?: number;
   lessonMax?: number;
   allLessons?: boolean;
+  externalResponsibleMap?: Map<string, string>;
 }
 
 export interface ImportParseResult {

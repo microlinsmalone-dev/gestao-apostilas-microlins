@@ -20,7 +20,13 @@ import {
   CURSOS_OFICIAIS_SISTEMA_FICHAS,
   getCursosOficiaisSistemaFichas,
 } from './cursos-oficiais';
-import { isSubjectIgnored, classifyBolsistaStudent, isEducatorIgnored } from './filters';
+import {
+  isSubjectIgnored,
+  classifyBolsistaStudent,
+  isEducatorIgnored,
+  extractGuardianResponsibleFromRow,
+  lookupExternalResponsible,
+} from './filters';
 
 /**
  * Matérias ignoradas por padrão (sem apostila física padrão)
@@ -342,6 +348,8 @@ export function computeStudentsForecast(params: {
   excludeHistorical?: boolean; // Se true (padrão), elimina itens já pedidos no histórico
   customNextSubjects?: Record<string, string>; // alunoKey / trackKey -> próxima matéria personalizada
   studentNextSubjectMap?: Map<string, string>; // mapeamento de próxima matéria vindo do controle pedagógico
+  contractNextSubjectMap?: Map<string, string>; // mapeamento por contrato de próxima matéria vindo do controle pedagógico
+  externalResponsibleMap?: Map<string, string>; // mapa de responsáveis externos (Base de Contratos / Controle Pedagógico)
 }): ForecastResult {
   const {
     rawOrProcessedItems,
@@ -356,6 +364,8 @@ export function computeStudentsForecast(params: {
     excludeHistorical = true,
     customNextSubjects = {},
     studentNextSubjectMap,
+    contractNextSubjectMap,
+    externalResponsibleMap,
   } = params;
 
   const monthLabels = getUpcomingMonthLabels(referenceDate, horizonMonths);
@@ -391,6 +401,25 @@ export function computeStudentsForecast(params: {
   const studentSubjectsMap = new Map<string, string[]>();
   const contractSubjectsMap = new Map<string, string[]>();
   const studentResponsibleMap = new Map<string, string>();
+  const contractResponsibleMap = new Map<string, string>();
+
+  const appendResponsible = (map: Map<string, string>, key: string, val: string) => {
+    const trimmed = val.trim();
+    if (!key || !trimmed) return;
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, trimmed);
+      return;
+    }
+    const normExisting = existing.split('|').map((p) => normalizeText(p));
+    for (const part of trimmed.split('|').map((p) => p.trim()).filter(Boolean)) {
+      const normPart = normalizeText(part);
+      if (normPart && !normExisting.includes(normPart)) {
+        normExisting.push(normPart);
+        map.set(key, `${map.get(key)} | ${part}`);
+      }
+    }
+  };
 
   rawOrProcessedItems.forEach((row) => {
     const sName = String(
@@ -412,31 +441,29 @@ export function computeStudentsForecast(params: {
         (row as any)['Contrato'] ||
         ''
     ).trim();
-    const rowKeys = Object.keys(row as any);
-    const respKeys = rowKeys.filter((k) => /respons[aá]vel/i.test(normalizeText(k)));
-    const respVals = respKeys.map((k) => String((row as any)[k] ?? '').trim()).filter(Boolean);
-    const resp = respVals.join(' | ') || String(
-      (row as any).responsible ||
-        (row as any)['Responsável'] ||
-        (row as any)['Responsavel'] ||
-        ''
-    ).trim();
+    const resp = extractGuardianResponsibleFromRow(row as Record<string, unknown>);
 
-    if (sName && subName) {
+    if (sName) {
       const sKey = normalizeText(sName);
-      const sList = studentSubjectsMap.get(sKey) || [];
-      sList.push(subName);
-      studentSubjectsMap.set(sKey, sList);
+      const cKey = contractNum ? `${sKey}:::${normalizeText(contractNum)}` : '';
 
-      if (contractNum) {
-        const cKey = `${sKey}:::${normalizeText(contractNum)}`;
-        const cList = contractSubjectsMap.get(cKey) || [];
-        cList.push(subName);
-        contractSubjectsMap.set(cKey, cList);
+      if (subName) {
+        const sList = studentSubjectsMap.get(sKey) || [];
+        sList.push(subName);
+        studentSubjectsMap.set(sKey, sList);
+
+        if (cKey) {
+          const cList = contractSubjectsMap.get(cKey) || [];
+          cList.push(subName);
+          contractSubjectsMap.set(cKey, cList);
+        }
       }
 
-      if (resp && !studentResponsibleMap.has(sKey)) {
-        studentResponsibleMap.set(sKey, resp);
+      if (resp) {
+        appendResponsible(studentResponsibleMap, sKey, resp);
+        if (cKey) {
+          appendResponsible(contractResponsibleMap, cKey, resp);
+        }
       }
     }
   });
@@ -485,7 +512,9 @@ export function computeStudentsForecast(params: {
       const contractNum = String((row as any).contractNumber || (row as any)['Contrato'] || '').trim();
       const cKey = contractNum ? `${sKey}:::${normalizeText(contractNum)}` : '';
       const relevantSubjects = (cKey && contractSubjectsMap.get(cKey)) || studentSubjectsMap.get(sKey) || [];
-      const resp = studentResponsibleMap.get(sKey) || '';
+      const localResp = (cKey && contractResponsibleMap.get(cKey)) || studentResponsibleMap.get(sKey) || '';
+      const extResp = lookupExternalResponsible(externalResponsibleMap, sKey, contractNum);
+      const resp = [localResp, extResp].filter(Boolean).join(' | ');
 
       const isPref = classifyBolsistaStudent(relevantSubjects, resp) === 'prefeitura';
       if (isPref) {
@@ -602,10 +631,13 @@ export function computeStudentsForecast(params: {
         const remainingRaw = r.remainingSubjectsCount ?? r['Matérias Restantes'] ?? r['Materias Restantes'];
         const explicitRemaining = typeof remainingRaw === 'number' ? remainingRaw : undefined;
 
+        const contractNumber = String(r.contractNumber || r['Contrato'] || '').trim();
+
         return {
           originalRow: r,
           rawSubject,
           courseName: rowCourseName,
+          contractNumber,
           currentLesson,
           hasDate,
           dtInicioRaw,
@@ -794,7 +826,13 @@ export function computeStudentsForecast(params: {
       // CICLO 2: APOSTILA DA PRÓXIMA MATÉRIA
       // O aluno conclui a matéria atual e atinge a aula gatilho (4) da próxima
       // =========================================================================
-      const hasUpcomingSubjects = unstartedRows.length > 0 || actRow.nextSubjectRaw || remainingCount > 0;
+      const pedNext =
+        (actRow.contractNumber && contractNextSubjectMap?.get(actRow.contractNumber)) ||
+        studentNextSubjectMap?.get(studentKey) ||
+        '';
+
+      const hasUpcomingSubjects =
+        unstartedRows.length > 0 || Boolean(actRow.nextSubjectRaw) || Boolean(pedNext) || remainingCount > 0;
       if (hasUpcomingSubjects) {
         const weeksToFinishCurrent = Math.max(0, Math.ceil(remainingLessonsInSubject / lessonsPerWeek));
         const weeksToTriggerNext = weeksToFinishCurrent + Math.max(1, Math.ceil(triggerLesson / lessonsPerWeek));
@@ -816,19 +854,23 @@ export function computeStudentsForecast(params: {
             }
           }
 
-          // 1. Tenta a próxima matéria informada no Controle Pedagógico ou na linha
-          if (!nextSubjName) {
-            const pedNext = studentNextSubjectMap?.get(studentKey);
-            const explicitCandidate = pedNext || actRow.nextSubjectRaw;
-            if (explicitCandidate) {
-              const nextVal = isValidForecastSubject(explicitCandidate, coursesConfig, ignoredSubjects);
-              if (!nextVal.isIgnored) {
-                nextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(explicitCandidate);
-              }
+          // 1. Tenta a próxima matéria vinda do Controle Pedagógico (contrato ou nome)
+          if (!nextSubjName && pedNext) {
+            const nextVal = isValidForecastSubject(pedNext, coursesConfig, ignoredSubjects);
+            if (!nextVal.isIgnored) {
+              nextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(pedNext);
             }
           }
 
-          // 2. Tenta a 1ª matéria não iniciada da grade curricular do contrato
+          // 2. Tenta a próxima matéria explícita na linha da planilha principal
+          if (!nextSubjName && actRow.nextSubjectRaw) {
+            const nextVal = isValidForecastSubject(actRow.nextSubjectRaw, coursesConfig, ignoredSubjects);
+            if (!nextVal.isIgnored) {
+              nextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(actRow.nextSubjectRaw);
+            }
+          }
+
+          // 3. Tenta a 1ª matéria não iniciada da grade curricular do contrato
           if (!nextSubjName && unstartedRows.length > 0) {
             const candidate = unstartedRows.find(
               (u) => !isForecastSubjectIgnored(u.rawSubject, u.courseName, ignoredSubjects)
@@ -841,7 +883,7 @@ export function computeStudentsForecast(params: {
             }
           }
 
-          // 3. Tenta resolução sequencial lógica (ex: Módulo I -> Módulo II)
+          // 4. Tenta resolução sequencial lógica (ex: Módulo I -> Módulo II)
           if (!nextSubjName || nextSubjName === cleanSubj) {
             const sequential = resolveNextSequentialSubject(cleanSubj, coursesConfig);
             if (sequential) {

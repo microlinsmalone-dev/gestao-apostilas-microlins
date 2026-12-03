@@ -5,8 +5,16 @@ import {
   isWindowsOrWordSubject,
   classifyBolsistaStudent,
   isEligibleContract,
+  buildExternalResponsibleMap,
+  lookupExternalResponsible,
+  extractGuardianResponsibleFromRow,
 } from '../../lib/domain/filters';
-import { parseSpreadsheetBuffer, parseSpreadsheetRows } from '../../lib/importers';
+import {
+  parseSpreadsheetBuffer,
+  parseSpreadsheetRows,
+  buildContractBaseAnalysis,
+  parseBaseContratosBuffer,
+} from '../../lib/importers';
 import { buildOrderWorkbook } from '../../lib/export/excel-order-export';
 
 describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
@@ -372,6 +380,116 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
       const prefNames = parsed.prefeituraItems!.map((it: any) => it.studentName);
       expect(prefNames).toContain('Aluno Ativo Prefeitura');
       expect(prefNames).not.toContain('Aluno Cancelado Prefeitura');
+    });
+  });
+
+  describe('Integração com Análise Base de Contratos e separação de Responsável Entrega', () => {
+    it('não deve confundir Responsável Entrega (educador) com responsável legal/financeiro e deve cruzar Base de Contratos', () => {
+      const entregaFixturePath = path.resolve(process.cwd(), 'tests/fixtures/Modelo Real de Entrega de Apostila.xls');
+      const baseFixturePath = path.resolve(process.cwd(), 'tests/fixtures/Analise_Base_Contratos.xls');
+
+      // 1. Teste direto do extrator ignorando Responsável Entrega e preservando Resp. Legal / Financeiro
+      expect(
+        extractGuardianResponsibleFromRow({
+          'Responsável Entrega': 'Prefeitura Municipal (Educador Teste)',
+          'Telefone Celular Responsável Financeiro': '17999999999',
+        })
+      ).toBe('');
+
+      expect(
+        extractGuardianResponsibleFromRow({
+          'Responsável Entrega': 'Malone de Souza',
+          'Resp. Legal': 'MARIA APARECIDA',
+          'Resp. Fina.': 'Prefeitura Municipal de Potirendaba',
+        })
+      ).toBe('MARIA APARECIDA | Prefeitura Municipal de Potirendaba');
+
+      // 2. Carrega Base de Contratos real (ou fallback equivalente)
+      let baseAnalysis;
+      if (fs.existsSync(baseFixturePath)) {
+        const baseBuf = fs.readFileSync(baseFixturePath);
+        baseAnalysis = parseBaseContratosBuffer(
+          baseBuf.buffer.slice(baseBuf.byteOffset, baseBuf.byteOffset + baseBuf.byteLength)
+        );
+      } else {
+        baseAnalysis = buildContractBaseAnalysis([
+          {
+            Nome: 'Lucas Henrique Telbis Severino',
+            Contrato: 5111522,
+            Responsável: 'Prefeitura Municipal de Potirendaba',
+            Educador: 'Antonio Fagner',
+          },
+          {
+            Nome: 'MELISSA HAZEL TAPIA HAYASHI',
+            Contrato: 5131987,
+            Responsável: 'RITA DE CÁSSIA HAYASHI',
+            Educador: 'PATRICIA SEOLIM BENEDETTI',
+          },
+        ]);
+      }
+
+      const externalMap = buildExternalResponsibleMap(baseAnalysis);
+      expect(lookupExternalResponsible(externalMap, 'lucas henrique telbis severino', '5111522').toLowerCase()).toContain('prefeitura');
+      expect(lookupExternalResponsible(externalMap, 'melissa hazel tapia hayashi', '5131987').toLowerCase()).not.toContain('prefeitura');
+
+      // 3. Cruzamento com planilha real de Entrega de Apostila (quando disponível)
+      if (fs.existsSync(entregaFixturePath)) {
+        const entregaBuf = fs.readFileSync(entregaFixturePath);
+        const parsedReal = parseSpreadsheetBuffer(
+          entregaBuf.buffer.slice(entregaBuf.byteOffset, entregaBuf.byteOffset + entregaBuf.byteLength),
+          {
+            lessonMin: 1,
+            lessonMax: 99,
+            allLessons: true,
+            ignoredSubjects: ['Digitação', 'Digitacao'],
+            excludedContractTypes: ['Bolsista Prefeitura'],
+            externalResponsibleMap: externalMap,
+          }
+        );
+        expect(parsedReal.filteredOutBolsistasPrefeituraCount).toBeGreaterThan(0);
+      }
+
+      // 4. Planilha sem coluna de Responsável Legal/Financeiro usando apenas externalResponsibleMap
+      const deliveryRowsWithoutResp = [
+        {
+          Contrato: '5111522',
+          Aluno: 'Lucas Henrique Telbis Severino',
+          'Tipo Contrato': 'Bolsista',
+          'Status Contrato': 'Ativo',
+          Matéria: '161870_Word 2021',
+          'Status Matéria': 'Ativo',
+          'Aula Atual': 4,
+          'Responsável Entrega': 'Malone de Souza',
+          'Entrega Física': 'Não',
+          Inadimplente: 'Não',
+        },
+        {
+          Contrato: '5131987',
+          Aluno: 'MELISSA HAZEL TAPIA HAYASHI',
+          'Tipo Contrato': 'Bolsista',
+          'Status Contrato': 'Ativo',
+          Matéria: '161869_Windows 11',
+          'Status Matéria': 'Ativo',
+          'Aula Atual': 4,
+          'Responsável Entrega': 'PATRICIA SEOLIM BENEDETTI',
+          'Entrega Física': 'Não',
+          Inadimplente: 'Não',
+        },
+      ];
+
+      const parsed = parseSpreadsheetRows(deliveryRowsWithoutResp, {
+        lessonMin: 4,
+        lessonMax: 6,
+        excludedContractTypes: ['Bolsista Prefeitura'],
+        externalResponsibleMap: externalMap,
+      });
+
+      const prefNames = (parsed.prefeituraItems || []).map((i) => i.studentName.toLowerCase());
+      const eligibleNames = parsed.eligibleItems.map((i) => i.studentName.toLowerCase());
+
+      expect(prefNames).toContain('lucas henrique telbis severino');
+      expect(prefNames).not.toContain('melissa hazel tapia hayashi');
+      expect(eligibleNames).toContain('melissa hazel tapia hayashi');
     });
   });
 });

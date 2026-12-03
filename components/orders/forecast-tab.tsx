@@ -47,13 +47,17 @@ import { normalizeText } from '../../lib/domain/sanitizer';
 import { exportForecastToExcel } from '../../lib/export/excel-forecast-export';
 import { useDialog } from '../ui/dialog';
 import { supabase } from '../../lib/supabase/client';
-import { parseSpreadsheetBuffer } from '../../lib/importers';
+import {
+  parseSpreadsheetBuffer,
+  ContractBaseAnalysis,
+  PedagogicalScheduleAnalysis,
+} from '../../lib/importers';
 import {
   saveForecastConfigToCloudAndLocal,
   loadForecastConfigFromCloudAndLocal,
 } from '../../lib/domain/forecast-storage';
 import { loadAutocompleteBase } from '../../lib/domain/autocomplete-service';
-import { DEFAULT_IGNORED_EDUCATORS } from '../../lib/domain/filters';
+import { DEFAULT_IGNORED_EDUCATORS, buildExternalResponsibleMap } from '../../lib/domain/filters';
 
 interface ForecastTabProps {
   currentOrderItems: ProcessedStudentItem[];
@@ -62,6 +66,8 @@ interface ForecastTabProps {
   ignoredSubjects?: string[];
   ignoredEducators?: string[];
   historicalMap?: Map<string, string>;
+  controlePedagogico?: PedagogicalScheduleAnalysis | null;
+  baseContratos?: ContractBaseAnalysis | null;
 }
 
 export function ForecastTab({
@@ -71,6 +77,8 @@ export function ForecastTab({
   ignoredSubjects = [],
   ignoredEducators = DEFAULT_IGNORED_EDUCATORS,
   historicalMap,
+  controlePedagogico,
+  baseContratos,
 }: ForecastTabProps) {
   const { showAlert, showConfirm, showToast } = useDialog();
 
@@ -275,6 +283,7 @@ export function ForecastTab({
           ignoredSubjects: syncedIgnoredSubjects,
           ignoredEducators,
           excludedContractTypes: ['Bolsista Prefeitura'],
+          externalResponsibleMap,
         });
 
         if (parsed.rawRows.length === 0 && parsed.eligibleItems.length === 0) {
@@ -316,15 +325,51 @@ export function ForecastTab({
     }
   };
 
-  const studentNextSubjectMap = useMemo(() => {
-    const map = new Map<string, string>();
+  const externalResponsibleMap = useMemo(
+    () => buildExternalResponsibleMap(baseContratos, controlePedagogico),
+    [baseContratos, controlePedagogico]
+  );
+
+  const { studentNextSubjectMap, contractNextSubjectMap } = useMemo(() => {
+    const studentMap = new Map<string, string>();
+    const contractMap = new Map<string, string>();
+
+    if (controlePedagogico) {
+      controlePedagogico.byContract.forEach((entry, contractNum) => {
+        if (entry.nextSubject && contractNum) {
+          contractMap.set(contractNum.trim(), entry.nextSubject);
+        }
+      });
+      controlePedagogico.byName.forEach((entry, normName) => {
+        if (entry.nextSubject && normName) {
+          studentMap.set(normName, entry.nextSubject);
+        }
+      });
+      controlePedagogico.entries.forEach((entry) => {
+        if (!entry.nextSubject) return;
+        if (entry.contractNumber && !contractMap.has(entry.contractNumber.trim())) {
+          contractMap.set(entry.contractNumber.trim(), entry.nextSubject);
+        }
+        if (entry.studentNameNormalized && !studentMap.has(entry.studentNameNormalized)) {
+          studentMap.set(entry.studentNameNormalized, entry.nextSubject);
+        }
+      });
+    }
+
     currentOrderItems.forEach((it) => {
       if (it.nextSubject && it.studentName) {
-        map.set(normalizeText(it.studentName), it.nextSubject);
+        const sKey = normalizeText(it.studentName);
+        if (!studentMap.has(sKey)) {
+          studentMap.set(sKey, it.nextSubject);
+        }
+        if (it.contractNumber && !contractMap.has(it.contractNumber.trim())) {
+          contractMap.set(it.contractNumber.trim(), it.nextSubject);
+        }
       }
     });
-    return map;
-  }, [currentOrderItems]);
+
+    return { studentNextSubjectMap: studentMap, contractNextSubjectMap: contractMap };
+  }, [controlePedagogico, currentOrderItems]);
 
   // Cálculo do Motor de Previsão Multi-Meses & Multi-Ciclos
   const forecastResult = useMemo(() => {
@@ -347,8 +392,26 @@ export function ForecastTab({
       excludeHistorical,
       customNextSubjects,
       studentNextSubjectMap,
+      contractNextSubjectMap,
+      externalResponsibleMap,
     });
-  }, [sourceItems, rawRows, currentOrderItems, coursesConfig, frequencyConfigs, triggerLesson, horizonMonths, syncedIgnoredSubjects, ignoredEducators, historicalMap, excludeHistorical, customNextSubjects, studentNextSubjectMap]);
+  }, [
+    sourceItems,
+    rawRows,
+    currentOrderItems,
+    coursesConfig,
+    frequencyConfigs,
+    triggerLesson,
+    horizonMonths,
+    syncedIgnoredSubjects,
+    ignoredEducators,
+    historicalMap,
+    excludeHistorical,
+    customNextSubjects,
+    studentNextSubjectMap,
+    contractNextSubjectMap,
+    externalResponsibleMap,
+  ]);
 
   // Rótulos amigáveis dos meses (Mês 1 Atual, Daqui a 1 mês, Daqui a 2 meses, Daqui a 3 meses)
   const monthLabels = useMemo(() => getUpcomingMonthLabels(new Date(), horizonMonths), [horizonMonths]);

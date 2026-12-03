@@ -6,6 +6,7 @@
 
 import * as XLSX from 'xlsx';
 import { cleanSubject, normalizeText } from '../domain/sanitizer';
+import { extractGuardianResponsibleFromRow } from '../domain/filters';
 import { ProcessedStudentItem } from '../../types';
 
 export interface PedagogicalScheduleEntry {
@@ -17,6 +18,7 @@ export interface PedagogicalScheduleEntry {
   scheduledTime?: string;
   nextSubject?: string;
   phone?: string;
+  responsibleName?: string;
 }
 
 export interface PedagogicalScheduleAnalysis {
@@ -98,6 +100,7 @@ export function buildPedagogicalScheduleAnalysis(rawRows: Record<string, unknown
     }
 
     const normName = normalizeText(aluno);
+    const responsibleName = extractGuardianResponsibleFromRow(row) || undefined;
 
     const entry: PedagogicalScheduleEntry = {
       studentName: aluno,
@@ -108,17 +111,52 @@ export function buildPedagogicalScheduleAnalysis(rawRows: Record<string, unknown
       scheduledTime: horaAgendamento || undefined,
       nextSubject: proximaMateriaLimpa || undefined,
       phone: telefone || undefined,
+      responsibleName,
     };
 
     entries.push(entry);
 
-    if (normName && !byName.has(normName)) {
-      byName.set(normName, entry);
-    }
+    const mergeResponsibleNames = (existingResp?: string, newResp?: string): string | undefined => {
+      if (!newResp) return existingResp;
+      if (!existingResp) return newResp;
+      const existingParts = existingResp.split('|').map((p) => p.trim()).filter(Boolean);
+      const normParts = existingParts.map((p) => normalizeText(p));
+      const newParts = newResp.split('|').map((p) => p.trim()).filter(Boolean);
+      for (const part of newParts) {
+        const normPart = normalizeText(part);
+        if (normPart && !normParts.includes(normPart)) {
+          existingParts.push(part);
+          normParts.push(normPart);
+        }
+      }
+      return existingParts.join(' | ') || undefined;
+    };
 
-    if (contrato && !byContract.has(contrato)) {
-      byContract.set(contrato, entry);
-    }
+    const mergeIntoMap = (map: Map<string, PedagogicalScheduleEntry>, key: string) => {
+      if (!key) return;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, { ...entry });
+        return;
+      }
+      if (!existing.nextSubject && entry.nextSubject) {
+        existing.nextSubject = entry.nextSubject;
+      }
+      if (!existing.classSchedule && entry.classSchedule) {
+        existing.classSchedule = entry.classSchedule;
+        existing.scheduledDay = entry.scheduledDay;
+        existing.scheduledTime = entry.scheduledTime;
+      }
+      if (!existing.phone && entry.phone) {
+        existing.phone = entry.phone;
+      }
+      if (entry.responsibleName) {
+        existing.responsibleName = mergeResponsibleNames(existing.responsibleName, entry.responsibleName);
+      }
+    };
+
+    mergeIntoMap(byName, normName);
+    mergeIntoMap(byContract, contrato);
   });
 
   return {

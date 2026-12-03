@@ -7,6 +7,7 @@ import {
   ALLOWED_SPECIAL_SUBJECTS,
   resolveNextSequentialSubject,
 } from '../../lib/domain/forecast-engine';
+import { buildPedagogicalScheduleAnalysis } from '../../lib/importers';
 
 describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
   it('deve validar matérias com código numérico e higienizar prefixo', () => {
@@ -602,6 +603,84 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
       const proxima = res.forecastItems.find(
         (i) => i.studentName === 'HENRY PEREIRA ROCA' && i.stage === 'proxima'
       );
+      expect(proxima).toBeDefined();
+      expect(proxima?.subjectName).toBe('Desenvolvimento de Games');
+    });
+
+    it('deve projetar Desenvolvimento de Games via Controle Pedagógico (buildPedagogicalScheduleAnalysis) mesmo com apostila atual já entregue', () => {
+      // Simula exatamente o cenário do print:
+      // Henry na Aula 14 de Windows 11 com Entrega Física = Sim (ausente do pedido atual)
+      // e planilha complementar do Controle Pedagógico informando Próxima Matéria = 910_Desenvolvimento de Games
+      const rawDeliveryRows = [
+        {
+          Contrato: '5130872',
+          Aluno: 'HENRY PEREIRA ROCA',
+          Formação: '26810_CAPACITAÇÃO [DINÂMICA]',
+          Matéria: '161869_Windows 11',
+          'Status Contrato': 'Ativo',
+          'Status Matéria': 'Ativo',
+          'Data Início Matéria': '2026-10-03',
+          'Aula Atual': 14,
+          'Entrega Física': 'Sim',
+        },
+        {
+          Contrato: '5130872',
+          Aluno: 'HENRY PEREIRA ROCA',
+          Formação: '26810_CAPACITAÇÃO [DINÂMICA]',
+          Matéria: '161870_Word 2021',
+          'Status Contrato': 'Ativo',
+          'Status Matéria': 'Ativo',
+          'Aula Atual': 1,
+          'Entrega Física': 'Não',
+        },
+        {
+          Contrato: '5130872',
+          Aluno: 'HENRY PEREIRA ROCA',
+          Formação: '26810_CAPACITAÇÃO [DINÂMICA]',
+          Matéria: '910_Desenvolvimento de Games',
+          'Status Contrato': 'Ativo',
+          'Status Matéria': 'Ativo',
+          'Aula Atual': 1,
+          'Entrega Física': 'Não',
+        },
+      ];
+
+      const pedAnalysis = buildPedagogicalScheduleAnalysis([
+        {
+          Aluno: 'HENRY PEREIRA ROCA',
+          Contrato: '5130872',
+          'Quantidade Agendamento': 2,
+          'Próxima Matéria': '910_Desenvolvimento de Games',
+        },
+      ]);
+
+      const contractNextSubjectMap = new Map<string, string>();
+      const studentNextSubjectMap = new Map<string, string>();
+      pedAnalysis.byContract.forEach((entry, cNum) => {
+        if (entry.nextSubject) contractNextSubjectMap.set(cNum, entry.nextSubject);
+      });
+      pedAnalysis.byName.forEach((entry, sName) => {
+        if (entry.nextSubject) studentNextSubjectMap.set(sName, entry.nextSubject);
+      });
+
+      const res = computeStudentsForecast({
+        rawOrProcessedItems: rawDeliveryRows,
+        coursesConfig: catalog,
+        frequencyConfigs: { 'henry pereira roca': 2 },
+        contractNextSubjectMap,
+        studentNextSubjectMap,
+      });
+
+      const atual = res.forecastItems.find(
+        (i) => i.studentName === 'HENRY PEREIRA ROCA' && i.stage === 'atual'
+      );
+      const proxima = res.forecastItems.find(
+        (i) => i.studentName === 'HENRY PEREIRA ROCA' && i.stage === 'proxima'
+      );
+
+      // Como Windows 11 já teve Entrega Física = Sim, não gera pedido no ciclo atual
+      expect(atual).toBeUndefined();
+      // E no ciclo 2 (Próxima), projeta Desenvolvimento de Games em vez de Word 2021
       expect(proxima).toBeDefined();
       expect(proxima?.subjectName).toBe('Desenvolvimento de Games');
     });

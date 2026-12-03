@@ -50,7 +50,7 @@ import {
 } from '../../lib/importers';
 import { analyzeDuplicates, createDuplicateFingerprint } from '../../lib/domain/duplicates';
 import { formatOrderTitle, normalizeText, toFirstName } from '../../lib/domain/sanitizer';
-import { DEFAULT_IGNORED_EDUCATORS } from '../../lib/domain/filters';
+import { DEFAULT_IGNORED_EDUCATORS, buildExternalResponsibleMap } from '../../lib/domain/filters';
 import {
   buildAutocompleteBase,
   saveAutocompleteBase,
@@ -380,6 +380,7 @@ export default function NovaOrdemPage() {
     activeControlePedagogico = controlePedagogico
   ) => {
     try {
+      const externalResponsibleMap = buildExternalResponsibleMap(activeBaseContratos, activeControlePedagogico);
       const result = parseSpreadsheetRows(rowsToProcess, {
         ignoredEducators,
         ignoredSubjects: activeIgnoredSubjects,
@@ -387,6 +388,7 @@ export default function NovaOrdemPage() {
         lessonMin: min,
         lessonMax: max,
         allLessons: all,
+        externalResponsibleMap,
       });
 
       // Aplica cruzamento com a Base de Contratos (se disponível)
@@ -492,6 +494,7 @@ export default function NovaOrdemPage() {
       setExcludedFingerprints(new Set());
       excludedFingerprintsRef.current = new Set();
 
+      const externalResponsibleMap = buildExternalResponsibleMap(activeBaseContratos, activeControlePedagogico);
       const result = parseSpreadsheetBuffer(buffer, {
         ignoredEducators,
         ignoredSubjects: overrideIgnoredSubjects || ignoredSubjects,
@@ -499,6 +502,7 @@ export default function NovaOrdemPage() {
         lessonMin,
         lessonMax,
         allLessons,
+        externalResponsibleMap,
       });
 
       setRawRows(result.rawRows);
@@ -1872,6 +1876,8 @@ export default function NovaOrdemPage() {
               ignoredSubjects={ignoredSubjects}
               ignoredEducators={ignoredEducators}
               historicalMap={historicalMap}
+              controlePedagogico={controlePedagogico}
+              baseContratos={baseContratos}
             />
           ) : (
             <>

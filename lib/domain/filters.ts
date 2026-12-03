@@ -36,6 +36,134 @@ export function isWindowsOrWordSubject(subjectName: string): boolean {
 }
 
 /**
+ * Extrai os responsáveis legais/financeiros de uma linha de planilha ou registro,
+ * ignorando campos como Responsável Entrega (educador), Responsável Pedagógico, telefone, parentesco, etc.
+ */
+export function extractGuardianResponsibleFromRow(row: Record<string, unknown>): string {
+  if (!row || typeof row !== 'object') return '';
+
+  const excludedTokens = [
+    'entrega',
+    'pedagogico',
+    'telefone',
+    'celular',
+    'fone',
+    'cpf',
+    'rg',
+    'email',
+    'parent',
+  ];
+
+  const uniqueVals: string[] = [];
+  const seenNorm = new Set<string>();
+
+  for (const key of Object.keys(row)) {
+    const normKey = normalizeText(key);
+    if (!normKey) continue;
+
+    const isRespKey =
+      normKey.includes('responsavel') ||
+      /\bresp\b/.test(normKey) ||
+      normKey === 'responsible' ||
+      normKey === 'responsiblename';
+
+    if (!isRespKey) continue;
+    if (excludedTokens.some((tok) => normKey.includes(tok))) continue;
+
+    const rawVal = row[key];
+    const strVal = rawVal !== null && rawVal !== undefined ? String(rawVal).trim() : '';
+    if (!strVal || normalizeText(strVal) === 'nan') continue;
+
+    const normVal = normalizeText(strVal);
+    if (normVal && !seenNorm.has(normVal)) {
+      seenNorm.add(normVal);
+      uniqueVals.push(strVal);
+    }
+  }
+
+  return uniqueVals.join(' | ');
+}
+
+export interface ExternalResponsibleSource {
+  entries: Array<{
+    contractNumber?: string;
+    studentNameNormalized: string;
+    responsibleName?: string;
+  }>;
+}
+
+/**
+ * Constrói um mapa indexado de responsáveis externos (por contrato e por nome normalizado)
+ * a partir da Base de Contratos e/ou do Controle Pedagógico complementar.
+ */
+export function buildExternalResponsibleMap(
+  baseContratos?: ExternalResponsibleSource | null,
+  controlePedagogico?: ExternalResponsibleSource | null
+): Map<string, string> {
+  const map = new Map<string, string>();
+
+  const appendValue = (key: string, val: string) => {
+    const trimmed = val.trim();
+    if (!trimmed) return;
+    const existing = map.get(key);
+    if (!existing) {
+      map.set(key, trimmed);
+      return;
+    }
+    const normExistingParts = existing.split('|').map((p) => normalizeText(p));
+    const normNew = normalizeText(trimmed);
+    if (normNew && !normExistingParts.includes(normNew)) {
+      map.set(key, `${existing} | ${trimmed}`);
+    }
+  };
+
+  const ingestSource = (source?: ExternalResponsibleSource | null) => {
+    if (!source || !Array.isArray(source.entries)) return;
+    for (const entry of source.entries) {
+      const resp = entry.responsibleName?.trim();
+      if (!resp) continue;
+
+      const cleanContract = entry.contractNumber ? String(entry.contractNumber).trim() : '';
+      if (cleanContract) {
+        appendValue(`contract:${cleanContract}`, resp);
+      }
+      if (entry.studentNameNormalized) {
+        appendValue(`name:${entry.studentNameNormalized}`, resp);
+      }
+    }
+  };
+
+  ingestSource(baseContratos);
+  ingestSource(controlePedagogico);
+
+  return map;
+}
+
+/**
+ * Consulta o responsável legal/financeiro externo priorizando o número do contrato
+ * para evitar vazamento entre múltiplos contratos de um mesmo aluno.
+ */
+export function lookupExternalResponsible(
+  map: Map<string, string> | undefined,
+  studentNameNormalized: string,
+  contractNumber?: string
+): string {
+  if (!map || map.size === 0) return '';
+
+  const cleanContract = contractNumber ? String(contractNumber).trim() : '';
+  if (cleanContract) {
+    const byContract = map.get(`contract:${cleanContract}`);
+    if (byContract) return byContract;
+  }
+
+  if (studentNameNormalized) {
+    return map.get(`name:${studentNameNormalized}`) || '';
+  }
+
+  return '';
+}
+
+/**
  * Classifica se um aluno bolsista pertence ao convênio da Prefeitura:
  * - 'prefeitura': APENAS se o responsável financeiro ou legal contiver 'prefeitura'
  * - 'regular': se o responsável NÃO contiver 'prefeitura' (alunos bolsistas com apenas Windows e Word NÃO viram prefeitura automaticamente)

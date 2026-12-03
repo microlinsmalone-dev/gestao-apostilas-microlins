@@ -6,6 +6,7 @@
 
 import * as XLSX from 'xlsx';
 import { normalizeText } from '../domain/sanitizer';
+import { extractGuardianResponsibleFromRow } from '../domain/filters';
 
 export interface ContractBaseEntry {
   contractNumber: string;
@@ -66,9 +67,11 @@ export function buildContractBaseAnalysis(rawRows: Record<string, unknown>[]): C
     const courseName = getVal(['Formações', 'Formacoes', 'Curso', 'Formação', 'Formacao', 'Contrato Curso']);
     const contractType = getVal(['Tipo Contrato', 'Tipo']);
     const status = getVal(['Status', 'Situação']);
-    const responsibleName = getVal(['Responsável', 'Responsavel', 'Responsável Financeiro', 'Responsável Legal', 'Nome Responsável']);
+    const extractedResp = extractGuardianResponsibleFromRow(row);
+    const fallbackResp = getVal(['Responsável', 'Responsavel', 'Responsável Financeiro', 'Responsável Legal', 'Nome Responsável']);
+    const responsibleName = extractedResp || fallbackResp;
 
-    if (!studentName || !educatorName) return;
+    if (!studentName || (!educatorName && !responsibleName)) return;
 
     const studentNameNormalized = normalizeText(studentName);
     const entry: ContractBaseEntry = {
@@ -83,7 +86,9 @@ export function buildContractBaseAnalysis(rawRows: Record<string, unknown>[]): C
     };
 
     entries.push(entry);
-    educatorSet.add(educatorName);
+    if (educatorName) {
+      educatorSet.add(educatorName);
+    }
 
     // Indexa por contrato (busca exata)
     if (entry.contractNumber) {
@@ -137,8 +142,8 @@ export function lookupEducatorInBase(
   // 2. Busca pelo nome do aluno normalizado
   if (student.studentName) {
     const normName = normalizeText(student.studentName);
-    const candidates = base.nameMap.get(normName);
-    if (candidates && candidates.length > 0) {
+    const candidates = (base.nameMap.get(normName) || []).filter((c) => Boolean(c.educatorName));
+    if (candidates.length > 0) {
       if (candidates.length === 1) {
         return candidates[0].educatorName;
       }

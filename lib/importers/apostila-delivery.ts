@@ -14,6 +14,8 @@ import {
   isLessonInRange,
   isSubjectStatusEligible,
   classifyBolsistaStudent,
+  extractGuardianResponsibleFromRow,
+  lookupExternalResponsible,
 } from '../domain/filters';
 import { createDuplicateFingerprint } from '../domain/duplicates';
 
@@ -44,6 +46,25 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
     const studentSubjectsMap = new Map<string, string[]>();
     const contractSubjectsMap = new Map<string, string[]>();
     const studentResponsibleMap = new Map<string, string>();
+    const contractResponsibleMap = new Map<string, string>();
+
+    const appendResponsible = (map: Map<string, string>, key: string, val: string) => {
+      const trimmed = val.trim();
+      if (!key || !trimmed) return;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, trimmed);
+        return;
+      }
+      const normExisting = existing.split('|').map((p) => normalizeText(p));
+      for (const part of trimmed.split('|').map((p) => p.trim()).filter(Boolean)) {
+        const normPart = normalizeText(part);
+        if (normPart && !normExisting.includes(normPart)) {
+          normExisting.push(normPart);
+          map.set(key, `${map.get(key)} | ${part}`);
+        }
+      }
+    };
 
     rawRows.forEach((row) => {
       const getVal = (keyName: string): string => {
@@ -53,26 +74,29 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
       const aluno = getVal('Aluno');
       const mat = getVal('Matéria') || getVal('Materia');
       const contrato = getVal('Contrato');
-      // Extrai todos os campos possíveis de responsáveis (legal, financeiro, geral ou entrega)
-      const respKeys = Object.keys(row).filter((k) => /respons[aá]vel/i.test(normalizeText(k)));
-      const respVals = respKeys.map((k) => String(row[k] ?? '').trim()).filter(Boolean);
-      const resp = respVals.join(' | ') || getVal('Responsável') || getVal('Responsavel');
+      const resp = extractGuardianResponsibleFromRow(row);
 
-      if (aluno && mat) {
+      if (aluno) {
         const sKey = normalizeText(aluno);
-        const sList = studentSubjectsMap.get(sKey) || [];
-        sList.push(mat);
-        studentSubjectsMap.set(sKey, sList);
+        const cKey = contrato ? `${sKey}:::${normalizeText(contrato)}` : '';
 
-        if (contrato) {
-          const cKey = `${sKey}:::${normalizeText(contrato)}`;
-          const cList = contractSubjectsMap.get(cKey) || [];
-          cList.push(mat);
-          contractSubjectsMap.set(cKey, cList);
+        if (mat) {
+          const sList = studentSubjectsMap.get(sKey) || [];
+          sList.push(mat);
+          studentSubjectsMap.set(sKey, sList);
+
+          if (cKey) {
+            const cList = contractSubjectsMap.get(cKey) || [];
+            cList.push(mat);
+            contractSubjectsMap.set(cKey, cList);
+          }
         }
 
-        if (resp && !studentResponsibleMap.has(sKey)) {
-          studentResponsibleMap.set(sKey, resp);
+        if (resp) {
+          appendResponsible(studentResponsibleMap, sKey, resp);
+          if (cKey) {
+            appendResponsible(contractResponsibleMap, cKey, resp);
+          }
         }
       }
     });
@@ -113,7 +137,9 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
       const sKey = normalizeText(aluno);
       const cKey = contrato ? `${sKey}:::${normalizeText(contrato)}` : '';
       const relevantSubjects = (cKey && contractSubjectsMap.get(cKey)) || studentSubjectsMap.get(sKey) || [materiaBruta];
-      const responsible = studentResponsibleMap.get(sKey) || '';
+      const localResponsible = (cKey && contractResponsibleMap.get(cKey)) || studentResponsibleMap.get(sKey) || '';
+      const externalResponsible = lookupExternalResponsible(options.externalResponsibleMap, sKey, contrato);
+      const responsible = [localResponsible, externalResponsible].filter(Boolean).join(' | ');
 
       const isBolsistaPrefeitura = tipoContrato.toLowerCase().includes('bolsista') &&
         classifyBolsistaStudent(relevantSubjects, responsible) === 'prefeitura';
