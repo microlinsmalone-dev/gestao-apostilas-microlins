@@ -52,6 +52,7 @@ export function extractGuardianResponsibleFromRow(row: Record<string, unknown>):
     'rg',
     'email',
     'parent',
+    'resposta',
   ];
 
   const uniqueVals: string[] = [];
@@ -64,6 +65,13 @@ export function extractGuardianResponsibleFromRow(row: Record<string, unknown>):
     const isRespKey =
       normKey.includes('responsavel') ||
       /\bresp\b/.test(normKey) ||
+      normKey.includes('resplegal') ||
+      normKey.includes('respfinanceiro') ||
+      normKey.includes('resp_legal') ||
+      normKey.includes('resp_fina') ||
+      normKey.includes('respfin') ||
+      normKey.includes('sacado') ||
+      normKey.includes('contratante') ||
       normKey === 'responsible' ||
       normKey === 'responsiblename';
 
@@ -93,6 +101,14 @@ export interface ExternalResponsibleSource {
 }
 
 /**
+ * Normaliza número de contrato (remove espaços e sufixo ".0" caso venha numérico do Excel)
+ */
+function normalizeContractNum(contractNumber?: string): string {
+  if (!contractNumber) return '';
+  return String(contractNumber).trim().replace(/\.0$/, '');
+}
+
+/**
  * Constrói um mapa indexado de responsáveis externos (por contrato e por nome normalizado)
  * a partir da Base de Contratos e/ou do Controle Pedagógico complementar.
  */
@@ -111,9 +127,12 @@ export function buildExternalResponsibleMap(
       return;
     }
     const normExistingParts = existing.split('|').map((p) => normalizeText(p));
-    const normNew = normalizeText(trimmed);
-    if (normNew && !normExistingParts.includes(normNew)) {
-      map.set(key, `${existing} | ${trimmed}`);
+    for (const part of trimmed.split('|').map((p) => p.trim()).filter(Boolean)) {
+      const normNew = normalizeText(part);
+      if (normNew && !normExistingParts.includes(normNew)) {
+        normExistingParts.push(normNew);
+        map.set(key, `${map.get(key)} | ${part}`);
+      }
     }
   };
 
@@ -123,9 +142,11 @@ export function buildExternalResponsibleMap(
       const resp = entry.responsibleName?.trim();
       if (!resp) continue;
 
-      const cleanContract = entry.contractNumber ? String(entry.contractNumber).trim() : '';
+      const cleanContract = normalizeContractNum(entry.contractNumber);
       if (cleanContract) {
         appendValue(`contract:${cleanContract}`, resp);
+      } else if (entry.studentNameNormalized) {
+        appendValue(`name_nocontract:${entry.studentNameNormalized}`, resp);
       }
       if (entry.studentNameNormalized) {
         appendValue(`name:${entry.studentNameNormalized}`, resp);
@@ -141,7 +162,8 @@ export function buildExternalResponsibleMap(
 
 /**
  * Consulta o responsável legal/financeiro externo priorizando o número do contrato
- * para evitar vazamento entre múltiplos contratos de um mesmo aluno.
+ * para evitar vazamento entre múltiplos contratos de um mesmo aluno,
+ * mas combinando registros externos sem número de contrato (ex: Controle Pedagógico).
  */
 export function lookupExternalResponsible(
   map: Map<string, string> | undefined,
@@ -150,10 +172,28 @@ export function lookupExternalResponsible(
 ): string {
   if (!map || map.size === 0) return '';
 
-  const cleanContract = contractNumber ? String(contractNumber).trim() : '';
+  const cleanContract = normalizeContractNum(contractNumber);
   if (cleanContract) {
     const byContract = map.get(`contract:${cleanContract}`);
-    if (byContract) return byContract;
+    const byNoContractName = studentNameNormalized
+      ? map.get(`name_nocontract:${studentNameNormalized}`)
+      : undefined;
+
+    if (byContract || byNoContractName) {
+      const parts: string[] = [];
+      const seen = new Set<string>();
+      for (const raw of [byContract, byNoContractName]) {
+        if (!raw) continue;
+        for (const p of raw.split('|').map((s) => s.trim()).filter(Boolean)) {
+          const norm = normalizeText(p);
+          if (norm && !seen.has(norm)) {
+            seen.add(norm);
+            parts.push(p);
+          }
+        }
+      }
+      return parts.join(' | ');
+    }
   }
 
   if (studentNameNormalized) {
@@ -164,19 +204,23 @@ export function lookupExternalResponsible(
 }
 
 /**
+ * Verifica se o aluno pertence ao convênio da Prefeitura:
+ * Regra única: responsável legal ou financeiro contém 'prefeitura'.
+ */
+export function isPrefeituraStudent(responsibleName?: string): boolean {
+  return Boolean(responsibleName && normalizeText(responsibleName).includes('prefeitura'));
+}
+
+/**
  * Classifica se um aluno bolsista pertence ao convênio da Prefeitura:
  * - 'prefeitura': APENAS se o responsável financeiro ou legal contiver 'prefeitura'
- * - 'regular': se o responsável NÃO contiver 'prefeitura' (alunos bolsistas com apenas Windows e Word NÃO viram prefeitura automaticamente)
+ * - 'regular': se o responsável NÃO contiver 'prefeitura'
  */
 export function classifyBolsistaStudent(
-  studentSubjects: string[],
+  _studentSubjects: string[],
   responsibleName?: string
 ): 'prefeitura' | 'regular' {
-  if (responsibleName && normalizeText(responsibleName).includes('prefeitura')) {
-    return 'prefeitura';
-  }
-
-  return 'regular';
+  return isPrefeituraStudent(responsibleName) ? 'prefeitura' : 'regular';
 }
 
 /**

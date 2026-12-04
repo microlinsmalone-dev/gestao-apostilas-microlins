@@ -4,6 +4,7 @@ import fs from 'fs';
 import {
   isWindowsOrWordSubject,
   classifyBolsistaStudent,
+  isPrefeituraStudent,
   isEligibleContract,
   buildExternalResponsibleMap,
   lookupExternalResponsible,
@@ -14,7 +15,9 @@ import {
   parseSpreadsheetRows,
   buildContractBaseAnalysis,
   parseBaseContratosBuffer,
+  buildPedagogicalScheduleAnalysis,
 } from '../../lib/importers';
+import { computeStudentsForecast, getDefaultCourseDurations } from '../../lib/domain/forecast-engine';
 import { buildOrderWorkbook } from '../../lib/export/excel-order-export';
 
 describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
@@ -490,6 +493,131 @@ describe('Diferenciação de Bolsistas: Prefeitura vs Regular', () => {
       expect(prefNames).toContain('lucas henrique telbis severino');
       expect(prefNames).not.toContain('melissa hazel tapia hayashi');
       expect(eligibleNames).toContain('melissa hazel tapia hayashi');
+    });
+
+    it('deve rotear Prefeitura automaticamente sem precisar excluir em Configurações e independente de Tipo Contrato', () => {
+      const rows = [
+        {
+          Contrato: '6001',
+          Aluno: 'Aluno Normal Prefeitura Legal',
+          'Tipo Contrato': 'Normal', // Não é Bolsista!
+          'Status Contrato': 'Ativo',
+          'Responsável Legal': 'Prefeitura Municipal de Potirendaba',
+          'Responsável Financeiro': 'Maria Silva',
+          Matéria: '161869_Windows 11',
+          'Status Matéria': 'Ativo',
+          'Aula Atual': 4,
+          'Entrega Física': 'Não',
+          Inadimplente: 'Não',
+        },
+        {
+          Contrato: '6002',
+          Aluno: 'Aluno Dinamica Prefeitura Financeiro',
+          'Tipo Contrato': 'Dinâmica',
+          'Status Contrato': 'Ativo',
+          'Responsável Legal': 'João Pereira',
+          'Responsável Financeiro': 'PREFEITURA DE CEDRAL',
+          Matéria: '161870_Word 2021',
+          'Status Matéria': 'Ativo',
+          'Aula Atual': 5,
+          'Entrega Física': 'Não',
+          Inadimplente: 'Não',
+        },
+        {
+          Contrato: '6003',
+          Aluno: 'Melissa Hazel Tapia Hayashi',
+          'Tipo Contrato': 'Bolsista',
+          'Status Contrato': 'Ativo',
+          'Responsável Legal': 'Rita de Cássia Hayashi',
+          'Responsável Financeiro': 'Rita de Cássia Hayashi',
+          Matéria: '161869_Windows 11',
+          'Status Matéria': 'Ativo',
+          'Aula Atual': 4,
+          'Entrega Física': 'Não',
+          Inadimplente: 'Não',
+        },
+      ];
+
+      // excludedContractTypes = [] (vazio, simulando remoção da opção das Configurações!)
+      const parsed = parseSpreadsheetRows(rows, {
+        lessonMin: 4,
+        lessonMax: 6,
+        excludedContractTypes: [],
+      });
+
+      const prefNames = (parsed.prefeituraItems || []).map((i) => i.studentName);
+      const eligibleNames = parsed.eligibleItems.map((i) => i.studentName);
+
+      // Ambos os alunos com Prefeitura no Responsável Legal ou Financeiro vão direto para a aba Prefeitura e NUNCA para o pedido normal
+      expect(prefNames).toContain('Aluno Normal Prefeitura Legal');
+      expect(prefNames).toContain('Aluno Dinamica Prefeitura Financeiro');
+      expect(eligibleNames).not.toContain('Aluno Normal Prefeitura Legal');
+      expect(eligibleNames).not.toContain('Aluno Dinamica Prefeitura Financeiro');
+
+      // Melissa Hazel continua normalmente no pedido regular
+      expect(prefNames).not.toContain('Melissa Hazel Tapia Hayashi');
+      expect(eligibleNames).toContain('Melissa Hazel Tapia Hayashi');
+    });
+
+    it('deve combinar Responsável Legal (com contrato) e Responsável Financeiro Prefeitura (sem contrato) e excluir da Previsão mesmo com Tipo Normal', () => {
+      expect(isPrefeituraStudent('Prefeitura Municipal')).toBe(true);
+      expect(isPrefeituraStudent('Maria da Silva')).toBe(false);
+
+      const baseContratos = buildContractBaseAnalysis([
+        {
+          Nome: 'Aluno Combinado Prefeitura',
+          Contrato: '7001',
+          Responsável: 'Mãe Responsável Legal',
+          Educador: 'Cleber Messias Macedo',
+        },
+      ]);
+
+      // Outra planilha complementar (Controle Pedagógico) sem número de contrato mas com Responsável Financeiro = Prefeitura
+      const controlePed = buildPedagogicalScheduleAnalysis([
+        {
+          Aluno: 'Aluno Combinado Prefeitura',
+          'Responsável Financeiro': 'Prefeitura Municipal de Potirendaba',
+        },
+      ]);
+
+      const externalMap = buildExternalResponsibleMap(baseContratos, controlePed);
+      const lookedUp = lookupExternalResponsible(externalMap, 'aluno combinado prefeitura', '7001');
+      expect(lookedUp.toLowerCase()).toContain('mãe responsável legal'.toLowerCase());
+      expect(lookedUp.toLowerCase()).toContain('prefeitura municipal');
+
+      const deliveryRows = [
+        {
+          Contrato: '7001',
+          Aluno: 'Aluno Combinado Prefeitura',
+          'Tipo Contrato': 'Normal',
+          'Status Contrato': 'Ativo',
+          Matéria: '161869_Windows 11',
+          'Status Matéria': 'Ativo',
+          'Aula Atual': 4,
+          'Entrega Física': 'Não',
+          Inadimplente: 'Não',
+        },
+      ];
+
+      // 1. No pedido -> vai para Prefeitura e NÃO entra no pedido normal (mesmo com excludedContractTypes: [])
+      const parsed = parseSpreadsheetRows(deliveryRows, {
+        lessonMin: 4,
+        lessonMax: 6,
+        excludedContractTypes: [],
+        externalResponsibleMap: externalMap,
+      });
+
+      expect((parsed.prefeituraItems || []).map((i) => i.studentName)).toContain('Aluno Combinado Prefeitura');
+      expect(parsed.eligibleItems.map((i) => i.studentName)).not.toContain('Aluno Combinado Prefeitura');
+
+      // 2. Na Previsão de Apostilas -> também é omitido mesmo com Tipo Contrato = Normal
+      const forecast = computeStudentsForecast({
+        rawOrProcessedItems: deliveryRows,
+        coursesConfig: getDefaultCourseDurations(),
+        frequencyConfigs: {},
+        externalResponsibleMap: externalMap,
+      });
+      expect(forecast.forecastItems.map((i) => i.studentName)).not.toContain('Aluno Combinado Prefeitura');
     });
   });
 });

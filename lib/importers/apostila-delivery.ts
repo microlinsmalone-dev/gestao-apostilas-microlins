@@ -14,6 +14,7 @@ import {
   isLessonInRange,
   isSubjectStatusEligible,
   classifyBolsistaStudent,
+  isPrefeituraStudent,
   extractGuardianResponsibleFromRow,
   lookupExternalResponsible,
 } from '../domain/filters';
@@ -73,7 +74,7 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
       };
       const aluno = getVal('Aluno');
       const mat = getVal('Matéria') || getVal('Materia');
-      const contrato = getVal('Contrato');
+      const contrato = getVal('Contrato').replace(/\.0$/, '');
       const resp = extractGuardianResponsibleFromRow(row);
 
       if (aluno) {
@@ -121,7 +122,7 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
       // O educador não deve ser obtido de 'Responsável Entrega' (quem liberou/entregou o material)
       // O educador oficial é atribuído exclusivamente via cruzamento com a Análise Base de Contratos
       const responsavelEntrega = getVal('Responsável Entrega') || getVal('Responsavel Entrega') || '';
-      const contrato = getVal('Contrato');
+      const contrato = getVal('Contrato').replace(/\.0$/, '');
       const rawCodigo = getVal('Código Apostila') || getVal('Codigo Apostila');
       const codigoApostilaNorm = rawCodigo && normalizeText(rawCodigo) !== 'nan' ? rawCodigo.trim() : '';
 
@@ -133,7 +134,8 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
         return;
       }
 
-      // Classificação inteligente de Bolsista Prefeitura vs Bolsista Regular
+      // Separação automática de alunos da Prefeitura:
+      // Qualquer aluno cujo responsável legal ou financeiro contenha 'prefeitura' (independente de Tipo Contrato)
       const sKey = normalizeText(aluno);
       const cKey = contrato ? `${sKey}:::${normalizeText(contrato)}` : '';
       const relevantSubjects = (cKey && contractSubjectsMap.get(cKey)) || studentSubjectsMap.get(sKey) || [materiaBruta];
@@ -141,64 +143,69 @@ export class ApostilaDeliveryImportAdapter implements ImportAdapter {
       const externalResponsible = lookupExternalResponsible(options.externalResponsibleMap, sKey, contrato);
       const responsible = [localResponsible, externalResponsible].filter(Boolean).join(' | ');
 
-      const isBolsistaPrefeitura = tipoContrato.toLowerCase().includes('bolsista') &&
-        classifyBolsistaStudent(relevantSubjects, responsible) === 'prefeitura';
+      const isPrefeitura = isPrefeituraStudent(responsible);
+      const isBolsistaRegular =
+        tipoContrato.toLowerCase().includes('bolsista') &&
+        classifyBolsistaStudent(relevantSubjects, responsible) === 'regular';
 
-      // 1. Filtro de Contrato
+      // Roteamento incondicional para a aba Prefeitura (nunca entra no pedido normal)
+      if (isPrefeitura) {
+        filteredContracts++;
+        filteredBolsistasPrefeitura++;
+        const entFisNorm = normalizeText(entregaFisica);
+        const jaTemEntregaFisica = entFisNorm === 'sim' || entFisNorm === 's';
+        const jaTemCodigo = Boolean(codigoApostilaNorm && codigoApostilaNorm.length > 0);
+
+        if (
+          normalizeText(statusContrato) === 'ativo' &&
+          !jaTemEntregaFisica &&
+          !jaTemCodigo &&
+          isLessonInRange(aulaNum, minLesson, maxLesson, allLessons) &&
+          !isEducatorIgnored(aluno, options.ignoredEducators) &&
+          !isSubjectIgnored(materiaBruta, formacao, options.ignoredSubjects)
+        ) {
+          const materiaLimpa = cleanSubject(materiaBruta);
+          prefeituraItems.push({
+            id: `pref_${index + 1}`,
+            studentName: aluno,
+            studentNameNormalized: normalizeText(aluno),
+            subjectName: materiaLimpa,
+            subjectNameNormalized: normalizeText(materiaLimpa),
+            rawSubjectName: materiaBruta,
+            courseName: formacao || 'Convênio Prefeitura',
+            educatorName: '',
+            contractNumber: contrato,
+            currentLesson: aulaNum,
+            codigoApostila: codigoApostilaNorm || undefined,
+            isOnlyCode: false,
+            isBolsistaPrefeitura: true,
+            duplicateFingerprint: createDuplicateFingerprint(aluno, materiaLimpa),
+            isInternalDuplicate: false,
+            isHistoricalDuplicate: false,
+            isExcluded: false,
+            sourceRowNumber: index + 2,
+          });
+        }
+        return;
+      }
+
+      // 1. Filtro de Contrato (exclusões configuráveis para pedido normal)
       const isContractValid = isEligibleContract(
         {
           statusContrato,
           inadimplente,
           entregaFisica,
           tipoContrato,
-          isBolsistaPrefeitura,
+          isBolsistaPrefeitura: !isBolsistaRegular && tipoContrato.toLowerCase().includes('bolsista'),
         },
         'Ativo',
         'Não',
         'Não',
-        options.excludedContractTypes || ['Bolsista Prefeitura']
+        options.excludedContractTypes || []
       );
 
       if (!isContractValid) {
         filteredContracts++;
-        if (isBolsistaPrefeitura) {
-          filteredBolsistasPrefeitura++;
-          const entFisNorm = normalizeText(entregaFisica);
-          const jaTemEntregaFisica = entFisNorm === 'sim' || entFisNorm === 's';
-          const jaTemCodigo = Boolean(codigoApostilaNorm && codigoApostilaNorm.length > 0);
-
-          // Se for Bolsista Prefeitura com contrato ativo, que ainda NÃO recebeu apostila física nem código,
-          // na faixa de aulas configurada e não for educador, envia para a aba Prefeitura
-          if (
-            normalizeText(statusContrato) === 'ativo' &&
-            !jaTemEntregaFisica &&
-            !jaTemCodigo &&
-            isLessonInRange(aulaNum, minLesson, maxLesson, allLessons) &&
-            !isEducatorIgnored(aluno, options.ignoredEducators)
-          ) {
-            const materiaLimpa = cleanSubject(materiaBruta);
-            prefeituraItems.push({
-              id: `pref_${index + 1}`,
-              studentName: aluno,
-              studentNameNormalized: normalizeText(aluno),
-              subjectName: materiaLimpa,
-              subjectNameNormalized: normalizeText(materiaLimpa),
-              rawSubjectName: materiaBruta,
-              courseName: formacao || 'Convênio Prefeitura (Windows + Word)',
-              educatorName: '',
-              contractNumber: contrato,
-              currentLesson: aulaNum,
-              codigoApostila: codigoApostilaNorm || undefined,
-              isOnlyCode: false,
-              isBolsistaPrefeitura: true,
-              duplicateFingerprint: createDuplicateFingerprint(aluno, materiaLimpa),
-              isInternalDuplicate: false,
-              isHistoricalDuplicate: false,
-              isExcluded: false,
-              sourceRowNumber: index + 2,
-            });
-          }
-        }
         return;
       }
 

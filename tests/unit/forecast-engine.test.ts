@@ -78,7 +78,8 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
         studentName: 'Aluno Especial Rápido',
         rawSubjectName: '161870_Robótica - Módulo I',
         currentLesson: 20, // faltam 4 aulas para acabar a matéria de 24 aulas
-        physicalDelivery: 'Sim', // já tem dessa, precisará da PRÓXIMA matéria
+        physicalDelivery: 'Sim', // já tem dessa, precisará da PRÓXIMA matéria vinda do Controle Pedagógico
+        nextSubject: 'Robótica - Módulo II',
         remainingSubjectsCount: 1,
       },
     ];
@@ -93,12 +94,13 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
       frequencyConfigs,
       triggerLesson: 4,
       horizonMonths: 4,
+      hasPedagogicalControl: true,
     });
 
     // 3 alunos únicos no período
     expect(result.uniqueStudentsCount).toBe(3);
-    // Demanda distribuída ao longo dos ciclos e meses
-    expect(result.forecastItems.length).toBeGreaterThanOrEqual(3);
+    // Apenas Aluno Imediato e Aluno Projetado Padrão (Atual) + Aluno Especial Rápido (Próxima via Controle Pedagógico)
+    expect(result.forecastItems.length).toBe(3);
 
     // Aluno imediato no Mês 1
     const imediato = result.forecastItems.find(
@@ -173,7 +175,7 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
     expect(resolveNextSequentialSubject('Word 2021', catalog)).toBeNull();
   });
 
-  it('deve agrupar contratos com múltiplas matérias e não explodir matérias não iniciadas no Mês 1', () => {
+  it('deve agrupar contratos com múltiplas matérias, não explodir não iniciadas e não chutar próxima matéria sem Controle Pedagógico', () => {
     const catalog = getDefaultCourseDurations();
     // Simula 1 aluno que possui 6 matérias no contrato do pacote (como ocorre no relatório real)
     const mockStudentMultiRows = [
@@ -221,7 +223,8 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
       },
     ];
 
-    const result = computeStudentsForecast({
+    // 1. Sem Controle Pedagógico -> gera SOMENTE a 1ª apostila (Matéria Atual: Illustrator)
+    const resultWithoutPed = computeStudentsForecast({
       rawOrProcessedItems: mockStudentMultiRows,
       coursesConfig: catalog,
       frequencyConfigs: {},
@@ -229,18 +232,32 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
       horizonMonths: 4,
     });
 
-    // 1 único aluno
-    expect(result.uniqueStudentsCount).toBe(1);
+    expect(resultWithoutPed.uniqueStudentsCount).toBe(1);
+    expect(resultWithoutPed.hasPedagogicalControl).toBe(false);
+    expect(resultWithoutPed.forecastItems.length).toBe(1);
+    expect(resultWithoutPed.forecastItems[0].stage).toBe('atual');
+    expect(resultWithoutPed.forecastItems[0].subjectName).toBe('Adobe Illustrator - Creative Cloud');
 
-    // No Mês 1, APENAS a matéria iniciada sem livro (Illustrator) deve ser agendada imediatamente
-    // Matérias não iniciadas da grade como Word, Excel, Internet NUNCA devem ser agendadas para o Mês 1
+    // 2. Com Controle Pedagógico informando a próxima matéria -> gera as 2 apostilas (Atual + Próxima)
+    const pedNextMap = new Map<string, string>();
+    pedNextMap.set('douglas henrique', 'Internet e Outlook');
+
+    const result = computeStudentsForecast({
+      rawOrProcessedItems: mockStudentMultiRows,
+      coursesConfig: catalog,
+      frequencyConfigs: {},
+      triggerLesson: 4,
+      horizonMonths: 4,
+      studentNextSubjectMap: pedNextMap,
+      hasPedagogicalControl: true,
+    });
+
     const m1Items = result.forecastItems.filter((i) => i.estimatedMonthIndex === 1 && i.status === 'imediato');
     expect(m1Items.length).toBe(1);
     expect(m1Items[0].subjectName).toBe('Adobe Illustrator - Creative Cloud');
 
-    // A próxima matéria deve ser selecionada da fila da grade (Internet e Outlook)
     const proximaItems = result.forecastItems.filter((i) => i.stage === 'proxima');
-    expect(proximaItems.length).toBeGreaterThanOrEqual(1);
+    expect(proximaItems.length).toBe(1);
     expect(proximaItems[0].subjectName).toBe('Internet e Outlook');
 
     // As outras matérias da grade (Excel, Word) NÃO devem gerar demandas simultâneas
@@ -338,12 +355,13 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
     expect(personalizado?.isSpecial).toBe(true);
   });
 
-  it('deve separar formações distintas para alunos com múltiplos contratos como CALEB JOSUÉ MEDRADO MAMANI', () => {
+  it('deve separar formações e contratos distintos para alunos com múltiplos contratos como CALEB JOSUÉ MEDRADO MAMANI', () => {
     const catalog = getDefaultCourseDurations();
     const mockCalebMultiContract = [
       // Contrato 1: Informática
       {
         studentName: 'CALEB JOSUÉ MEDRADO MAMANI',
+        contractNumber: '501001',
         courseName: '26760_INFORMÁTICA ESSENCIAL [DINÂMICA]',
         rawSubjectName: '161876_Internet, Redes Sociais e Aplicativos',
         currentLesson: 8,
@@ -352,6 +370,7 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
       },
       {
         studentName: 'CALEB JOSUÉ MEDRADO MAMANI',
+        contractNumber: '501001',
         courseName: '26760_INFORMÁTICA ESSENCIAL [DINÂMICA]',
         rawSubjectName: '161871_Excel 2021',
         currentLesson: 1,
@@ -361,6 +380,7 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
       // Contrato 2: Games
       {
         studentName: 'CALEB JOSUÉ MEDRADO MAMANI',
+        contractNumber: '501002',
         courseName: '26801_DESENVOLVIMENTO DE GAMES [DINÂMICA]',
         rawSubjectName: '161857_Adobe Photoshop - Creative Cloud - Módulo I',
         currentLesson: 10,
@@ -369,6 +389,7 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
       },
       {
         studentName: 'CALEB JOSUÉ MEDRADO MAMANI',
+        contractNumber: '501002',
         courseName: '26801_DESENVOLVIMENTO DE GAMES [DINÂMICA]',
         rawSubjectName: '161858_Adobe Photoshop - Creative Cloud - Módulo II',
         currentLesson: 1,
@@ -377,12 +398,18 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
       },
     ];
 
+    const contractNextSubjectMap = new Map<string, string>();
+    contractNextSubjectMap.set('501001', 'Excel 2021');
+    contractNextSubjectMap.set('501002', 'Adobe Photoshop - Creative Cloud - Módulo II');
+
     const result = computeStudentsForecast({
       rawOrProcessedItems: mockCalebMultiContract,
       coursesConfig: catalog,
       frequencyConfigs: {},
       triggerLesson: 4,
       horizonMonths: 4,
+      contractNextSubjectMap,
+      hasPedagogicalControl: true,
     });
 
     // Caleb conta como 1 único aluno na escola
@@ -556,19 +583,71 @@ describe('Motor de Previsão de Apostilas & Cronograma de Compras', () => {
       },
     ];
 
-    it('deve projetar Word por padrão porque Word é a primeira matéria não iniciada da lista da planilha', () => {
+    it('NÃO deve projetar Word pela ordem da Entrega de Apostila nem chutar Módulo I -> II quando não houver Controle Pedagógico', () => {
+      const rowsComModulo1 = [
+        ...henryRows,
+        {
+          studentName: 'ALUNO ROBOTICA SEM CONTROLE',
+          courseName: 'ROBÓTICA',
+          rawSubjectName: '889_Robótica - Módulo I',
+          currentLesson: 20,
+          startDate: '2026-10-03',
+          physicalDelivery: 'Sim',
+        },
+      ];
+
+      const res = computeStudentsForecast({
+        rawOrProcessedItems: rowsComModulo1,
+        coursesConfig: catalog,
+        frequencyConfigs: { 'henry pereira roca': 2, 'aluno robotica sem controle': 4 },
+      });
+
+      const henryProxima = res.forecastItems.find(
+        (i) => i.studentName === 'HENRY PEREIRA ROCA' && i.stage === 'proxima'
+      );
+      const roboticaProxima = res.forecastItems.find(
+        (i) => i.studentName === 'ALUNO ROBOTICA SEM CONTROLE' && i.stage === 'proxima'
+      );
+
+      expect(res.hasPedagogicalControl).toBe(false);
+      expect(henryProxima).toBeUndefined();
+      expect(roboticaProxima).toBeUndefined();
+      expect(res.studentsMissingNextSubjectCount).toBeGreaterThanOrEqual(1);
+    });
+
+    it('NÃO deve chutar próxima matéria quando o Controle Pedagógico trouxer Próxima Matéria vazia ou "-"', () => {
+      const pedAnalysis = buildPedagogicalScheduleAnalysis([
+        {
+          Aluno: 'HENRY PEREIRA ROCA',
+          Contrato: '5130872',
+          'Próxima Matéria': '-',
+        },
+      ]);
+
+      const contractNextSubjectMap = new Map<string, string>();
+      const studentNextSubjectMap = new Map<string, string>();
+      pedAnalysis.byContract.forEach((entry, cNum) => {
+        if (entry.nextSubject) contractNextSubjectMap.set(cNum, entry.nextSubject);
+      });
+      pedAnalysis.byName.forEach((entry, sName) => {
+        if (entry.nextSubject) studentNextSubjectMap.set(sName, entry.nextSubject);
+      });
+
       const res = computeStudentsForecast({
         rawOrProcessedItems: henryRows,
         coursesConfig: catalog,
         frequencyConfigs: { 'henry pereira roca': 2 },
+        contractNextSubjectMap,
+        studentNextSubjectMap,
+        hasPedagogicalControl: true,
       });
 
-      const proxima = res.forecastItems.find(
+      const henryProxima = res.forecastItems.find(
         (i) => i.studentName === 'HENRY PEREIRA ROCA' && i.stage === 'proxima'
       );
-      expect(proxima).toBeDefined();
-      expect(proxima?.subjectName).toBe('Word 2021');
-      expect(proxima?.availableUpcomingSubjects).toContain('Desenvolvimento de Games');
+      expect(henryProxima).toBeUndefined();
+      expect(res.hasPedagogicalControl).toBe(true);
+      expect(res.studentsMissingNextSubjectCount).toBe(1);
     });
 
     it('deve respeitar a seleção personalizada (customNextSubjects) e projetar Desenvolvimento de Games', () => {

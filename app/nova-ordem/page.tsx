@@ -143,7 +143,7 @@ export default function NovaOrdemPage() {
 
   // Settings-based exclusion lists (loaded from Supabase)
   const [ignoredSubjects, setIgnoredSubjects] = useState<string[]>(['Digitação', 'Digitacao']);
-  const [excludedContractTypes, setExcludedContractTypes] = useState<string[]>(['Bolsista Prefeitura']);
+  const [excludedContractTypes, setExcludedContractTypes] = useState<string[]>([]);
 
   // Educador único por pedido (override manual opcional)
   const [selectedEducator, setSelectedEducator] = useState('');
@@ -245,10 +245,10 @@ export default function NovaOrdemPage() {
             setIgnoredSubjects(settingsData.ignored_subjects);
           }
           if (settingsData.excluded_contract_types && settingsData.excluded_contract_types.length > 0) {
-            const migrated = settingsData.excluded_contract_types.map((c: string) =>
-              c === 'Bolsista' ? 'Bolsista Prefeitura' : c
+            const sanitized = settingsData.excluded_contract_types.filter(
+              (c: string) => c !== 'Bolsista Prefeitura'
             );
-            setExcludedContractTypes(migrated);
+            setExcludedContractTypes(sanitized);
           }
           if (typeof settingsData.default_lesson_from === 'number') {
             setLessonMin(settingsData.default_lesson_from);
@@ -349,7 +349,9 @@ export default function NovaOrdemPage() {
                     targetMax,
                     draft.allLessons ?? false,
                     settingsData?.ignored_subjects || ignoredSubjects,
-                    settingsData?.excluded_contract_types || excludedContractTypes,
+                    settingsData?.excluded_contract_types
+                      ? settingsData.excluded_contract_types.filter((c: string) => c !== 'Bolsista Prefeitura')
+                      : excludedContractTypes,
                     baseContratos,
                     controlePedagogico
                   );
@@ -1491,7 +1493,7 @@ export default function NovaOrdemPage() {
             </div>
           </div>
           <p className="text-[10px] text-slate-400 mt-2">
-            * Mostra os horários de aula, turma e a próxima matéria do aluno
+            * Traz a Próxima Matéria (Previsão), horários e o Responsável Financeiro (aba Prefeitura)
           </p>
         </div>
 
@@ -1540,7 +1542,7 @@ export default function NovaOrdemPage() {
             </div>
           </div>
           <p className="text-[10px] text-slate-400 mt-2">
-            * Mostra o educador de cada aluno
+            * Mostra o educador de cada aluno e o responsável (identificação automática da aba Prefeitura)
           </p>
         </div>
       </div>
@@ -1877,6 +1879,8 @@ export default function NovaOrdemPage() {
               ignoredEducators={ignoredEducators}
               historicalMap={historicalMap}
               controlePedagogico={controlePedagogico}
+              controlePedagogicoFileName={controlePedagogicoFileName}
+              onUploadControlePedagogico={handleControlePedagogicoUpload}
               baseContratos={baseContratos}
             />
           ) : (

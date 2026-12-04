@@ -49,6 +49,7 @@ import { useDialog } from '../ui/dialog';
 import { supabase } from '../../lib/supabase/client';
 import {
   parseSpreadsheetBuffer,
+  parseControlePedagogicoBuffer,
   ContractBaseAnalysis,
   PedagogicalScheduleAnalysis,
 } from '../../lib/importers';
@@ -67,6 +68,8 @@ interface ForecastTabProps {
   ignoredEducators?: string[];
   historicalMap?: Map<string, string>;
   controlePedagogico?: PedagogicalScheduleAnalysis | null;
+  controlePedagogicoFileName?: string;
+  onUploadControlePedagogico?: (e: React.ChangeEvent<HTMLInputElement>) => void;
   baseContratos?: ContractBaseAnalysis | null;
 }
 
@@ -78,6 +81,8 @@ export function ForecastTab({
   ignoredEducators = DEFAULT_IGNORED_EDUCATORS,
   historicalMap,
   controlePedagogico,
+  controlePedagogicoFileName = '',
+  onUploadControlePedagogico,
   baseContratos,
 }: ForecastTabProps) {
   const { showAlert, showConfirm, showToast } = useDialog();
@@ -117,6 +122,9 @@ export function ForecastTab({
   const [sourceItems, setSourceItems] = useState<(ProcessedStudentItem | Record<string, unknown>)[]>([]);
   const [customUploadedFileName, setCustomUploadedFileName] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pedagogicalInputRef = useRef<HTMLInputElement | null>(null);
+  const [localControlePedagogico, setLocalControlePedagogico] = useState<PedagogicalScheduleAnalysis | null>(null);
+  const [localPedagogicalFileName, setLocalPedagogicalFileName] = useState<string>('');
 
   // Matérias ignoradas sincronizadas com unit_settings das Configurações
   const [syncedIgnoredSubjects, setSyncedIgnoredSubjects] = useState<string[]>(() => {
@@ -282,7 +290,7 @@ export function ForecastTab({
           allLessons: true,
           ignoredSubjects: syncedIgnoredSubjects,
           ignoredEducators,
-          excludedContractTypes: ['Bolsista Prefeitura'],
+          excludedContractTypes: [],
           externalResponsibleMap,
         });
 
@@ -325,27 +333,58 @@ export function ForecastTab({
     }
   };
 
+  const effectiveControlePedagogico = controlePedagogico || localControlePedagogico;
+  const effectivePedagogicalFileName = controlePedagogicoFileName || localPedagogicalFileName;
+
+  const handleForecastControlePedagogicoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (onUploadControlePedagogico) {
+      onUploadControlePedagogico(e);
+      return;
+    }
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const buffer = event.target?.result as ArrayBuffer;
+        if (buffer) {
+          const analysis = parseControlePedagogicoBuffer(buffer);
+          setLocalControlePedagogico(analysis);
+          setLocalPedagogicalFileName(file.name);
+          showToast(
+            `Controle Pedagógico carregado: ${analysis.totalRows} alunos mapeados para a Próxima Matéria!`,
+            'success'
+          );
+        }
+      } catch (err: any) {
+        showAlert(`Falha ao processar Controle Pedagógico: ${err.message}`, 'error', 'Arquivo Inválido');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+    e.target.value = '';
+  };
+
   const externalResponsibleMap = useMemo(
-    () => buildExternalResponsibleMap(baseContratos, controlePedagogico),
-    [baseContratos, controlePedagogico]
+    () => buildExternalResponsibleMap(baseContratos, effectiveControlePedagogico),
+    [baseContratos, effectiveControlePedagogico]
   );
 
   const { studentNextSubjectMap, contractNextSubjectMap } = useMemo(() => {
     const studentMap = new Map<string, string>();
     const contractMap = new Map<string, string>();
 
-    if (controlePedagogico) {
-      controlePedagogico.byContract.forEach((entry, contractNum) => {
+    if (effectiveControlePedagogico) {
+      effectiveControlePedagogico.byContract.forEach((entry, contractNum) => {
         if (entry.nextSubject && contractNum) {
           contractMap.set(contractNum.trim(), entry.nextSubject);
         }
       });
-      controlePedagogico.byName.forEach((entry, normName) => {
+      effectiveControlePedagogico.byName.forEach((entry, normName) => {
         if (entry.nextSubject && normName) {
           studentMap.set(normName, entry.nextSubject);
         }
       });
-      controlePedagogico.entries.forEach((entry) => {
+      effectiveControlePedagogico.entries.forEach((entry) => {
         if (!entry.nextSubject) return;
         if (entry.contractNumber && !contractMap.has(entry.contractNumber.trim())) {
           contractMap.set(entry.contractNumber.trim(), entry.nextSubject);
@@ -369,7 +408,7 @@ export function ForecastTab({
     });
 
     return { studentNextSubjectMap: studentMap, contractNextSubjectMap: contractMap };
-  }, [controlePedagogico, currentOrderItems]);
+  }, [effectiveControlePedagogico, currentOrderItems]);
 
   // Cálculo do Motor de Previsão Multi-Meses & Multi-Ciclos
   const forecastResult = useMemo(() => {
@@ -379,6 +418,12 @@ export function ForecastTab({
         : rawRows && rawRows.length > 0
         ? rawRows
         : currentOrderItems;
+
+    const hasExplicitNextInSource = itemsToProcess.some((r: any) => {
+      const val = String(r?.nextSubject || r?.['Próxima Matéria'] || r?.['Proxima Materia'] || '').trim();
+      const norm = normalizeText(val);
+      return Boolean(norm && norm !== '-' && norm !== '--' && norm !== 'nan' && norm !== 'nenhuma');
+    });
 
     return computeStudentsForecast({
       rawOrProcessedItems: itemsToProcess,
@@ -394,6 +439,9 @@ export function ForecastTab({
       studentNextSubjectMap,
       contractNextSubjectMap,
       externalResponsibleMap,
+      hasPedagogicalControl:
+        Boolean(effectiveControlePedagogico && effectiveControlePedagogico.totalRows > 0) ||
+        hasExplicitNextInSource,
     });
   }, [
     sourceItems,
@@ -411,6 +459,7 @@ export function ForecastTab({
     studentNextSubjectMap,
     contractNextSubjectMap,
     externalResponsibleMap,
+    effectiveControlePedagogico,
   ]);
 
   // Rótulos amigáveis dos meses (Mês 1 Atual, Daqui a 1 mês, Daqui a 2 meses, Daqui a 3 meses)
@@ -960,38 +1009,67 @@ export function ForecastTab({
               <CalendarClock className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
                   Previsão de Apostilas & Cronograma de Compras
                 </h2>
+                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-md bg-blue-50 text-[#0f3b7d] border border-blue-200">
+                  Até 2 Apostilas (Atual + Próxima)
+                </span>
                 <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200">
                   Até {horizonMonths} Meses
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                Planejamento cronológico de compras baseado na duração oficial dos cursos e no ritmo dos alunos.
+                Para gerar a previsão completa (até 2 apostilas), importe os 2 relatórios necessários: <strong>Entrega de Apostila</strong> (Matéria Atual) e <strong>Controle Pedagógico</strong> (Próxima Matéria).
               </p>
             </div>
           </div>
 
           {/* Action Buttons */}
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {/* Input oculto para Upload Avulso */}
+            {/* Input oculto para Upload Avulso (Entrega de Apostila) */}
             <input
               type="file"
               ref={fileInputRef}
               onChange={handleDirectFileUpload}
-              accept=".xls,.xlsx"
+              accept=".xls,.xlsx,.csv,.txt"
+              className="hidden"
+            />
+            {/* Input oculto para Upload de Controle Pedagógico */}
+            <input
+              type="file"
+              ref={pedagogicalInputRef}
+              onChange={handleForecastControlePedagogicoUpload}
+              accept=".xls,.xlsx,.csv,.txt"
               className="hidden"
             />
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 transition-colors cursor-pointer"
-              title="Importar outra planilha avulsa (.xls / .xlsx - Controle Pedagógico ou Entrega de Apostila) para simular previsão"
+              title="Importar planilha de Entrega de Apostila (.xls / .xlsx)"
             >
               <Upload className="w-3.5 h-3.5 text-slate-500" />
-              <span>{customUploadedFileName ? 'Trocar Planilha' : 'Upload Planilha Avulsa'}</span>
+              <span>{customUploadedFileName ? 'Trocar Entrega' : 'Upload Entrega de Apostila'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => pedagogicalInputRef.current?.click()}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                effectiveControlePedagogico
+                  ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+              }`}
+              title="Importar Controle Pedagógico para prever a Próxima Matéria (2ª apostila)"
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>
+                {effectiveControlePedagogico
+                  ? `Controle Pedagógico (${effectiveControlePedagogico.totalRows})`
+                  : 'Importar Controle Pedagógico'}
+              </span>
             </button>
 
             {/* Salvar Configurações no Banco */}
@@ -1189,6 +1267,56 @@ export function ForecastTab({
       {/* ========================================================================= */}
       {activeSubTab === 'cronograma' && (
         <div className="space-y-4">
+          {/* Aviso de Relatórios Necessários para Previsão Completa (2 Apostilas) */}
+          {!forecastResult.hasPedagogicalControl ? (
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200/90 flex flex-col md:flex-row md:items-center justify-between gap-3 shadow-2xs">
+              <div className="flex items-start gap-3">
+                <div className="p-2 rounded-xl bg-amber-100 text-amber-800 shrink-0 mt-0.5">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1 text-xs">
+                  <p className="font-bold text-amber-950 text-sm">
+                    Para gerar o relatório completo de previsão (2 apostilas), importe os 2 relatórios necessários
+                  </p>
+                  <p className="text-amber-900 leading-relaxed">
+                    No momento apenas o relatório de <strong>Entrega de Apostila</strong> está carregado — portanto, a previsão abaixo exibe somente a <strong>1ª apostila (Matéria Atual)</strong>. Como a ordem na Entrega de Apostila não reflete alterações feitas posteriormente no Sponte, o sistema <strong>não chuta</strong> a próxima matéria. Importe o relatório <strong>Controle Pedagógico</strong> (que possui a coluna oficial &quot;Próxima Matéria&quot;) para liberar a previsão da <strong>2ª apostila</strong>.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => pedagogicalInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs shrink-0 transition-colors cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Importar Controle Pedagógico</span>
+              </button>
+            </div>
+          ) : (
+            <div className="px-4 py-2.5 rounded-xl bg-emerald-50/80 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-emerald-900">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>
+                  <strong>Previsão completa ativa (2 apostilas):</strong> Entrega de Apostila + Controle Pedagógico
+                  {effectivePedagogicalFileName ? ` (${effectivePedagogicalFileName})` : ''}.
+                  {(forecastResult.studentsMissingNextSubjectCount ?? 0) > 0 && (
+                    <span className="text-emerald-800">
+                      {' '}
+                      ({forecastResult.studentsMissingNextSubjectCount} aluno(s) sem &quot;Próxima Matéria&quot; preenchida no Controle Pedagógico ficaram apenas com a matéria atual, sem suposições.)
+                    </span>
+                  )}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => pedagogicalInputRef.current?.click()}
+                className="text-emerald-800 hover:text-emerald-950 font-bold underline shrink-0 cursor-pointer self-start sm:self-auto"
+              >
+                Trocar Controle Pedagógico
+              </button>
+            </div>
+          )}
+
           {/* ========================================================================= */}
           {/* 1. DESTAQUE PRINCIPAL: PREVISÃO SEMANAL DE CURTO PRAZO (DENTRO DO MÊS 1) */}
           {/* ========================================================================= */}

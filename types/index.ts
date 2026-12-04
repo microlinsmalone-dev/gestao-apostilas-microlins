@@ -208,6 +208,8 @@ export interface ForecastResult {
   historicalExcludedCount: number;
   historicalExcludedItems: ForecastExcludedHistoricalItem[];
   weeklyBreakdownMonth1: WeeklyDemandSummary[];
+  hasPedagogicalControl?: boolean;
+  studentsMissingNextSubjectCount?: number;
 }
 
 /**

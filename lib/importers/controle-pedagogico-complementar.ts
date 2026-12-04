@@ -29,6 +29,37 @@ export interface PedagogicalScheduleAnalysis {
 }
 
 /**
+ * Higieniza o campo Próxima Matéria do Controle Pedagógico, descartando valores sentinelas sem matéria real.
+ */
+function sanitizePedagogicalNextSubject(raw: string): string {
+  const cleaned = raw ? cleanSubject(raw).trim() : '';
+  const norm = normalizeText(cleaned);
+  if (
+    !norm ||
+    norm === '-' ||
+    norm === '--' ||
+    norm === 'nan' ||
+    norm === 'n/a' ||
+    norm === 'nenhuma' ||
+    norm === 'indefinido' ||
+    norm === 'nao possui' ||
+    norm === 'sem proxima materia'
+  ) {
+    return '';
+  }
+  return cleaned;
+}
+
+/**
+ * Normaliza número de contrato (remove espaços e sufixo ".0" caso venha numérico do Excel)
+ */
+function normalizeContractKey(rawContract: string): string {
+  return String(rawContract ?? '')
+    .trim()
+    .replace(/\.0$/, '');
+}
+
+/**
  * Faz o parse da planilha de Controle Pedagógico (.xls, .xlsx, .csv) para extração de horários e próxima matéria
  */
 export function parseControlePedagogicoBuffer(buffer: ArrayBuffer): PedagogicalScheduleAnalysis {
@@ -64,7 +95,9 @@ export function buildPedagogicalScheduleAnalysis(rawRows: Record<string, unknown
     const aluno = getVal(['Aluno', 'Nome', 'Nome do Aluno', 'Nome Aluno', 'studentName']);
     if (!aluno) return;
 
-    const contrato = getVal(['Contrato', 'Nº Contrato', 'Numero Contrato', 'Contrato Aluno', 'contractNumber']);
+    const contrato = normalizeContractKey(
+      getVal(['Contrato', 'Nº Contrato', 'Numero Contrato', 'Contrato Aluno', 'contractNumber'])
+    );
     const proximaMateriaBruta = getVal([
       'Próxima Matéria',
       'Proxima Materia',
@@ -88,7 +121,7 @@ export function buildPedagogicalScheduleAnalysis(rawRows: Record<string, unknown
       'phone',
     ]);
 
-    const proximaMateriaLimpa = proximaMateriaBruta ? cleanSubject(proximaMateriaBruta) : '';
+    const proximaMateriaLimpa = sanitizePedagogicalNextSubject(proximaMateriaBruta);
     let classSchedule: string | undefined = undefined;
 
     if (diaAgendamento && diaAgendamento !== 'Indefinido') {

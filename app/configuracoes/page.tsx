@@ -10,11 +10,6 @@ import { normalizeText } from '../../lib/domain/sanitizer';
 
 const PRESET_CONTRACT_OPTIONS = [
   {
-    id: 'Bolsista Prefeitura',
-    label: 'Bolsista Prefeitura',
-    tag: 'Recomendado',
-  },
-  {
     id: 'Bolsista Regular',
     label: 'Bolsistas Regulares',
     tag: 'Opcional',
@@ -57,10 +52,10 @@ export default function ConfiguracoesPage() {
 
         if (error) throw error;
         if (data) {
-          // Migra 'Bolsista' legado para 'Bolsista Prefeitura'
+          // Remove 'Bolsista Prefeitura' legado das exclusões (agora a aba Prefeitura separa automaticamente)
           if (Array.isArray(data.excluded_contract_types)) {
-            data.excluded_contract_types = data.excluded_contract_types.map((c: string) =>
-              c === 'Bolsista' ? 'Bolsista Prefeitura' : c
+            data.excluded_contract_types = data.excluded_contract_types.filter(
+              (c: string) => c !== 'Bolsista Prefeitura'
             );
           }
           setSettings(data);
@@ -95,7 +90,7 @@ export default function ConfiguracoesPage() {
           default_lesson_from: 2,
           default_lesson_to: 6,
           ignored_subjects: ['Digitação', 'Digitacao'],
-          excluded_contract_types: ['Bolsista Prefeitura'],
+          excluded_contract_types: [],
           default_contract_status: 'Ativo',
           default_delinquency: 'Não',
           default_physical_delivery: 'Não',
@@ -487,7 +482,7 @@ export default function ConfiguracoesPage() {
                 </div>
                 <p className="text-[10px] text-slate-500 italic flex items-center gap-1 mt-1">
                   <Info className="w-3.5 h-3.5 text-[#0f3b7d] shrink-0 not-italic" />
-                  <span>Os contratos marcados com o check azul serão ignorados automaticamente.</span>
+                  <span>Os contratos marcados com o check azul serão ignorados automaticamente. Alunos com Prefeitura no responsável legal ou financeiro são separados automaticamente para a aba Prefeitura no pedido.</span>
                 </p>
               </div>
             </div>

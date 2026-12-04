@@ -22,7 +22,7 @@ import {
 } from './cursos-oficiais';
 import {
   isSubjectIgnored,
-  classifyBolsistaStudent,
+  isPrefeituraStudent,
   isEducatorIgnored,
   extractGuardianResponsibleFromRow,
   lookupExternalResponsible,
@@ -350,6 +350,7 @@ export function computeStudentsForecast(params: {
   studentNextSubjectMap?: Map<string, string>; // mapeamento de próxima matéria vindo do controle pedagógico
   contractNextSubjectMap?: Map<string, string>; // mapeamento por contrato de próxima matéria vindo do controle pedagógico
   externalResponsibleMap?: Map<string, string>; // mapa de responsáveis externos (Base de Contratos / Controle Pedagógico)
+  hasPedagogicalControl?: boolean; // indica se o relatório Controle Pedagógico está conectado
 }): ForecastResult {
   const {
     rawOrProcessedItems,
@@ -366,6 +367,7 @@ export function computeStudentsForecast(params: {
     studentNextSubjectMap,
     contractNextSubjectMap,
     externalResponsibleMap,
+    hasPedagogicalControl,
   } = params;
 
   const monthLabels = getUpcomingMonthLabels(referenceDate, horizonMonths);
@@ -396,6 +398,8 @@ export function computeStudentsForecast(params: {
   });
 
   const uniqueStudentsGlobal = new Set<string>();
+  const studentsMissingNextSubject = new Set<string>();
+  let hasExplicitNextInRows = false;
 
   // 0. Pré-indexação de matérias e contratos para classificar Bolsista Prefeitura vs Regular
   const studentSubjectsMap = new Map<string, string[]>();
@@ -440,7 +444,9 @@ export function computeStudentsForecast(params: {
       (row as any).contractNumber ||
         (row as any)['Contrato'] ||
         ''
-    ).trim();
+    )
+      .trim()
+      .replace(/\.0$/, '');
     const resp = extractGuardianResponsibleFromRow(row as Record<string, unknown>);
 
     if (sName) {
@@ -506,22 +512,20 @@ export function computeStudentsForecast(params: {
       return;
     }
 
-    const tipoContrato = String((row as any).contractType || (row as any)['Tipo Contrato'] || '').trim();
-    if (tipoContrato.toLowerCase().includes('bolsista')) {
-      const sKey = normalizeText(studentName);
-      const contractNum = String((row as any).contractNumber || (row as any)['Contrato'] || '').trim();
-      const cKey = contractNum ? `${sKey}:::${normalizeText(contractNum)}` : '';
-      const relevantSubjects = (cKey && contractSubjectsMap.get(cKey)) || studentSubjectsMap.get(sKey) || [];
-      const localResp = (cKey && contractResponsibleMap.get(cKey)) || studentResponsibleMap.get(sKey) || '';
-      const extResp = lookupExternalResponsible(externalResponsibleMap, sKey, contractNum);
-      const resp = [localResp, extResp].filter(Boolean).join(' | ');
+    // Exclui automaticamente da previsão qualquer aluno com "Prefeitura" no responsável legal ou financeiro
+    // (independente do Tipo Contrato ser Bolsista, Normal, etc.)
+    const sKeyForResp = normalizeText(studentName);
+    const contractNumForResp = String((row as any).contractNumber || (row as any)['Contrato'] || '')
+      .trim()
+      .replace(/\.0$/, '');
+    const cKeyForResp = contractNumForResp ? `${sKeyForResp}:::${normalizeText(contractNumForResp)}` : '';
+    const localResp =
+      (cKeyForResp && contractResponsibleMap.get(cKeyForResp)) || studentResponsibleMap.get(sKeyForResp) || '';
+    const extResp = lookupExternalResponsible(externalResponsibleMap, sKeyForResp, contractNumForResp);
+    const combinedResp = [localResp, extResp].filter(Boolean).join(' | ');
 
-      const isPref = classifyBolsistaStudent(relevantSubjects, resp) === 'prefeitura';
-      if (isPref) {
-        // Bolsistas da Prefeitura (apenas Windows e Word) não geram compras de apostila
-        return;
-      }
-      // Bolsistas regulares com outros cursos continuam normalmente
+    if (isPrefeituraStudent(combinedResp)) {
+      return;
     }
 
     // Status da matéria (matérias concluídas ou canceladas não geram demanda de apostila)
@@ -550,9 +554,15 @@ export function computeStudentsForecast(params: {
     const cleanCourse = sanitizeRawSubject(courseNameRaw);
 
     const studentKey = normalizeText(studentName);
+    const contractNumRow = String((row as any).contractNumber || (row as any)['Contrato'] || '')
+      .trim()
+      .replace(/\.0$/, '');
     // Para alunos com mais de 1 contrato/formação (ex: CALEB com Informática e Games),
-    // agrupamos por aluno + formação para garantir que cada contrato tenha sua grade independente!
-    const trackKey = cleanCourse ? `${studentKey}:::${normalizeText(cleanCourse)}` : studentKey;
+    // agrupamos por aluno + contrato + formação para garantir que cada contrato tenha sua grade independente!
+    const trackPart = contractNumRow
+      ? `${normalizeText(contractNumRow)}:::${normalizeText(cleanCourse)}`
+      : normalizeText(cleanCourse);
+    const trackKey = trackPart ? `${studentKey}:::${trackPart}` : studentKey;
 
     const existing = studentRowsMap.get(trackKey);
     if (existing) {
@@ -621,17 +631,34 @@ export function computeStudentsForecast(params: {
           r['Entrega Física'] === 'Sim' ||
           r.hasPhysicalDelivery === true;
 
-        const nextSubjectRaw = String(
+        const nextSubjectRawCandidate = String(
           r.nextSubject ||
             r['Próxima Matéria'] ||
             r['Proxima Materia'] ||
             ''
         ).trim();
+        const nextNorm = normalizeText(nextSubjectRawCandidate);
+        const isSentinelNext =
+          !nextNorm ||
+          nextNorm === '-' ||
+          nextNorm === '--' ||
+          nextNorm === 'nan' ||
+          nextNorm === 'n/a' ||
+          nextNorm === 'nenhuma' ||
+          nextNorm === 'indefinido' ||
+          nextNorm === 'nao possui' ||
+          nextNorm === 'sem proxima materia';
+        const nextSubjectRaw = isSentinelNext ? '' : nextSubjectRawCandidate;
+        if (nextSubjectRaw) {
+          hasExplicitNextInRows = true;
+        }
 
         const remainingRaw = r.remainingSubjectsCount ?? r['Matérias Restantes'] ?? r['Materias Restantes'];
         const explicitRemaining = typeof remainingRaw === 'number' ? remainingRaw : undefined;
 
-        const contractNumber = String(r.contractNumber || r['Contrato'] || '').trim();
+        const contractNumber = String(r.contractNumber || r['Contrato'] || '')
+          .trim()
+          .replace(/\.0$/, '');
 
         return {
           originalRow: r,
@@ -696,7 +723,8 @@ export function computeStudentsForecast(params: {
       subjCurrentLesson: number,
       subjTotalLessons: number,
       hasDelivery: boolean,
-      isCustomNext = false
+      isCustomNext = false,
+      reliableNextName = ''
     ) => {
       if (targetMonthIndex < 1 || targetMonthIndex > horizonMonths) return;
 
@@ -747,7 +775,7 @@ export function computeStudentsForecast(params: {
         estimatedMonthLabel: `${mSlot.label} (${mSlot.relativeLabel})`,
         estimatedMonthIndex: targetMonthIndex,
         status: demandStatus,
-        nextSubjectName: unstartedRows[0]?.rawSubject || '',
+        nextSubjectName: reliableNextName,
         hasPhysicalDelivery: hasDelivery,
         stage,
         availableUpcomingSubjects: unstartedRows.map((u) => sanitizeRawSubject(u.rawSubject)),
@@ -756,6 +784,9 @@ export function computeStudentsForecast(params: {
         historicalMatchOrderTitle: historicalMatchTitle,
       });
     };
+
+    // Garante que cada contrato/formação não agende duplicidade da mesma Próxima Matéria
+    const scheduledProximaForTrack = new Set<string>();
 
     // Para cada matéria em andamento real do aluno:
     activeRows.forEach((actRow) => {
@@ -788,6 +819,48 @@ export function computeStudentsForecast(params: {
       const totalLessons = courseInfo.totalLessons;
       const remainingLessonsInSubject = Math.max(0, totalLessons - actRow.currentLesson);
 
+      // Resolve a Próxima Matéria confiável (sem chute pela ordem de cadastro da Entrega de Apostila)
+      const pedNext =
+        (actRow.contractNumber && contractNextSubjectMap?.get(actRow.contractNumber)) ||
+        studentNextSubjectMap?.get(studentKey) ||
+        '';
+      const userCustom =
+        (customNextSubjects && courseKey && customNextSubjects[`${studentKey}:::${courseKey}`]) ||
+        (customNextSubjects && customNextSubjects[studentKey]) ||
+        '';
+      const explicitRowNext = actRow.nextSubjectRaw;
+
+      let resolvedNextSubjName = '';
+      let isCustomNext = false;
+
+      // 0. Override manual salvo pelo usuário via botão [Alterar]
+      if (userCustom) {
+        const nextVal = isValidForecastSubject(userCustom, coursesConfig, ignoredSubjects);
+        if (!nextVal.isIgnored) {
+          resolvedNextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(userCustom);
+          isCustomNext = true;
+        }
+      }
+
+      // 1. Próxima matéria oficial vinda do Controle Pedagógico (contrato ou nome)
+      if (!resolvedNextSubjName && pedNext) {
+        const nextVal = isValidForecastSubject(pedNext, coursesConfig, ignoredSubjects);
+        if (!nextVal.isIgnored) {
+          resolvedNextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(pedNext);
+        }
+      }
+
+      // 2. Próxima matéria explícita na própria linha (quando planilha importada contém Próxima Matéria)
+      if (!resolvedNextSubjName && explicitRowNext) {
+        const nextVal = isValidForecastSubject(explicitRowNext, coursesConfig, ignoredSubjects);
+        if (!nextVal.isIgnored) {
+          resolvedNextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(explicitRowNext);
+        }
+      }
+
+      const validReliableNext =
+        resolvedNextSubjName && resolvedNextSubjName !== cleanSubj ? resolvedNextSubjName : '';
+
       // =========================================================================
       // CICLO 1: APOSTILA DA MATÉRIA ATUAL (Se ainda não entregue fisicamente)
       // =========================================================================
@@ -802,7 +875,9 @@ export function computeStudentsForecast(params: {
             'atual',
             actRow.currentLesson,
             totalLessons,
-            actRow.hasPhysicalDelivery
+            actRow.hasPhysicalDelivery,
+            false,
+            validReliableNext
           );
         } else {
           // Está antes do gatilho (ex: aula 1 a 3) -> atinge gatilho em algumas semanas
@@ -817,95 +892,50 @@ export function computeStudentsForecast(params: {
             'atual',
             actRow.currentLesson,
             totalLessons,
-            actRow.hasPhysicalDelivery
+            actRow.hasPhysicalDelivery,
+            false,
+            validReliableNext
           );
         }
       }
 
       // =========================================================================
-      // CICLO 2: APOSTILA DA PRÓXIMA MATÉRIA
-      // O aluno conclui a matéria atual e atinge a aula gatilho (4) da próxima
+      // CICLO 2: APOSTILA DA PRÓXIMA MATÉRIA (Máximo 2 apostilas: Atual + Próxima)
+      // Regra estrita: projeta SOMENTE quando houver fonte confiável (Controle
+      // Pedagógico, coluna Próxima Matéria ou seleção manual). Remove qualquer chute.
       // =========================================================================
-      const pedNext =
-        (actRow.contractNumber && contractNextSubjectMap?.get(actRow.contractNumber)) ||
-        studentNextSubjectMap?.get(studentKey) ||
-        '';
-
       const hasUpcomingSubjects =
-        unstartedRows.length > 0 || Boolean(actRow.nextSubjectRaw) || Boolean(pedNext) || remainingCount > 0;
+        unstartedRows.length > 0 ||
+        Boolean(explicitRowNext) ||
+        Boolean(pedNext) ||
+        Boolean(userCustom) ||
+        remainingCount > 0;
+
       if (hasUpcomingSubjects) {
-        const weeksToFinishCurrent = Math.max(0, Math.ceil(remainingLessonsInSubject / lessonsPerWeek));
-        const weeksToTriggerNext = weeksToFinishCurrent + Math.max(1, Math.ceil(triggerLesson / lessonsPerWeek));
-        const monthOfNext = Math.ceil(weeksToTriggerNext / 4);
+        if (!validReliableNext) {
+          studentsMissingNextSubject.add(studentKey);
+        } else if (!scheduledProximaForTrack.has(normalizeText(validReliableNext))) {
+          const weeksToFinishCurrent = Math.max(0, Math.ceil(remainingLessonsInSubject / lessonsPerWeek));
+          const weeksToTriggerNext = weeksToFinishCurrent + Math.max(1, Math.ceil(triggerLesson / lessonsPerWeek));
+          const monthOfNext = Math.ceil(weeksToTriggerNext / 4);
 
-        if (monthOfNext >= 1 && monthOfNext <= horizonMonths) {
-          let nextSubjName = '';
-          let isCustomNext = false;
+          if (monthOfNext >= 1 && monthOfNext <= horizonMonths) {
+            const nextCourseInfo = resolveCourseTotalLessons(validReliableNext, coursesConfig);
+            scheduledProximaForTrack.add(normalizeText(validReliableNext));
 
-          // 0. Verifica se há matéria personalizada pelo usuário para este aluno
-          const userCustom =
-            (customNextSubjects && courseKey && customNextSubjects[`${studentKey}:::${courseKey}`]) ||
-            (customNextSubjects && customNextSubjects[studentKey]);
-          if (userCustom) {
-            const nextVal = isValidForecastSubject(userCustom, coursesConfig, ignoredSubjects);
-            if (!nextVal.isIgnored) {
-              nextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(userCustom);
-              isCustomNext = true;
-            }
-          }
-
-          // 1. Tenta a próxima matéria vinda do Controle Pedagógico (contrato ou nome)
-          if (!nextSubjName && pedNext) {
-            const nextVal = isValidForecastSubject(pedNext, coursesConfig, ignoredSubjects);
-            if (!nextVal.isIgnored) {
-              nextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(pedNext);
-            }
-          }
-
-          // 2. Tenta a próxima matéria explícita na linha da planilha principal
-          if (!nextSubjName && actRow.nextSubjectRaw) {
-            const nextVal = isValidForecastSubject(actRow.nextSubjectRaw, coursesConfig, ignoredSubjects);
-            if (!nextVal.isIgnored) {
-              nextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(actRow.nextSubjectRaw);
-            }
-          }
-
-          // 3. Tenta a 1ª matéria não iniciada da grade curricular do contrato
-          if (!nextSubjName && unstartedRows.length > 0) {
-            const candidate = unstartedRows.find(
-              (u) => !isForecastSubjectIgnored(u.rawSubject, u.courseName, ignoredSubjects)
+            scheduleDemand(
+              validReliableNext,
+              monthOfNext,
+              weeksToTriggerNext,
+              'projetado',
+              'proxima',
+              1,
+              nextCourseInfo.totalLessons,
+              false,
+              isCustomNext,
+              validReliableNext
             );
-            if (candidate) {
-              const nextVal = isValidForecastSubject(candidate.rawSubject, coursesConfig, ignoredSubjects);
-              if (!nextVal.isIgnored) {
-                nextSubjName = nextVal.valid ? nextVal.cleanName : sanitizeRawSubject(candidate.rawSubject);
-              }
-            }
           }
-
-          // 4. Tenta resolução sequencial lógica (ex: Módulo I -> Módulo II)
-          if (!nextSubjName || nextSubjName === cleanSubj) {
-            const sequential = resolveNextSequentialSubject(cleanSubj, coursesConfig);
-            if (sequential) {
-              nextSubjName = sequential;
-            } else {
-              nextSubjName = `Próx. Matéria pós ${cleanSubj}`;
-            }
-          }
-
-          const nextCourseInfo = resolveCourseTotalLessons(nextSubjName, coursesConfig);
-
-          scheduleDemand(
-            nextSubjName,
-            monthOfNext,
-            weeksToTriggerNext,
-            'projetado',
-            'proxima',
-            1,
-            nextCourseInfo.totalLessons,
-            false,
-            isCustomNext
-          );
         }
       }
     });
@@ -1010,6 +1040,12 @@ export function computeStudentsForecast(params: {
     };
   });
 
+  const detectedPedControl =
+    Boolean(hasPedagogicalControl) ||
+    hasExplicitNextInRows ||
+    Boolean(contractNextSubjectMap && contractNextSubjectMap.size > 0) ||
+    Boolean(studentNextSubjectMap && studentNextSubjectMap.size > 0);
+
   return {
     forecastItems,
     monthlySummaries,
@@ -1019,5 +1055,7 @@ export function computeStudentsForecast(params: {
     historicalExcludedCount,
     historicalExcludedItems,
     weeklyBreakdownMonth1,
+    hasPedagogicalControl: detectedPedControl,
+    studentsMissingNextSubjectCount: studentsMissingNextSubject.size,
   };
 }

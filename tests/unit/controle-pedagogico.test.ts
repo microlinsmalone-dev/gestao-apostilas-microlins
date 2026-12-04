@@ -187,3 +187,21 @@ describe('Detecção de Duplicidades em Modo Edição', () => {
   });
 });
 
+describe('Higienização de Próxima Matéria e Contratos no Controle Pedagógico', () => {
+  it('deve ignorar valores sentinelas em Próxima Matéria e normalizar número de contrato', () => {
+    const analysis = buildPedagogicalScheduleAnalysis([
+      { Aluno: 'Aluno A', Contrato: '5130872.0', 'Próxima Matéria': '-' },
+      { Aluno: 'Aluno B', Contrato: '111222', 'Próxima Matéria': 'Nenhuma' },
+      { Aluno: 'Aluno C', Contrato: '333444', 'Próxima Matéria': 'Indefinido' },
+      { Aluno: 'Aluno D', Contrato: '555666', 'Próxima Matéria': '   ' },
+      { Aluno: 'Aluno E', Contrato: ' 777888 ', 'Próxima Matéria': '910_Desenvolvimento de Games' },
+    ]);
+
+    expect(analysis.byContract.get('5130872')?.nextSubject).toBeUndefined();
+    expect(analysis.byContract.get('111222')?.nextSubject).toBeUndefined();
+    expect(analysis.byContract.get('333444')?.nextSubject).toBeUndefined();
+    expect(analysis.byContract.get('555666')?.nextSubject).toBeUndefined();
+    expect(analysis.byContract.get('777888')?.nextSubject).toBe('Desenvolvimento de Games');
+  });
+});
+
